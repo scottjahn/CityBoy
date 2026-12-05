@@ -17,6 +17,15 @@ const TOOLS = [
   { id: 'meteor', name: 'Meteors', icon: '☄️', key: '=', r: 26, hint: '<b>Meteor shower</b> — a rain of rocks around the target, then a big one.' },
   { id: 'nuke', name: 'Nuke', icon: '☢️', key: '[', r: 60, hint: '<b>Nuke</b> — airburst over the target. Fireball, shockwave and a mushroom cloud.' },
   { id: 'worm', name: 'Infinity Worm', icon: '🪱', key: ']', r: 3.4, hint: '<b>Infinity Worm</b> — summon it from below; tap again to steer. <b>Shift-click</b> summons another.' },
+  { id: 'laser', name: 'Orbital Laser', icon: '🔴', key: 'l', r: 1.7, hint: '<b>Orbital Laser</b> — hold down and sweep: it burns through anything under the cursor, planes included.' },
+  { id: 'pet', name: 'Giant Pet', icon: '🐱', key: 'g', r: 10, hint: '<b>Giant Pet</b> — a skyscraper-sized kitten, puppy or bunny. Tap to lead it around; tap far away for another (up to 3). Explosions make it cross.' },
+  { id: 'jumbo', name: 'Boeing 747', icon: '🛫', key: 'j', r: 9, hint: '<b>Boeing 747</b> — a jumbo jet comes in low and ploughs into the target.' },
+  { id: 'ufo', name: 'UFO', icon: '🛸', key: 'u', r: 5, hint: '<b>UFO</b> — beams up people, cars and cows, and zaps buildings. Tap to move it. Shoot it down with missiles or the laser.' },
+  { id: 'blackhole', name: 'Black Hole', icon: '🕳️', key: 'b', r: 30, hint: '<b>Black Hole</b> — swallows everything nearby, then evaporates in a flash.' },
+  { id: 'volcano', name: 'Volcano', icon: '🌋', key: 'k', r: 17, hint: '<b>Volcano</b> — the ground swells into a cone, then lava bombs and lava flows.' },
+  { id: 'sinkhole', name: 'Sinkhole', icon: '🕳', key: 'h', r: 8, hint: '<b>Sinkhole</b> — the ground opens up and swallows whatever stands on it.' },
+  { id: 'wave', name: 'Rogue Wave', icon: '🌀', key: 'v', r: 3, water: true, hint: '<b>Rogue Wave</b> — tap open water: a ring-shaped wave capsizes small boats and batters ships.' },
+  { id: 'iceberg', name: 'Iceberg', icon: '🧊', key: 'i', r: 5, water: true, hint: '<b>Iceberg</b> — tap open water: it drifts toward the nearest ship and sinks it.' },
 ].filter(t => !t.water || HAS_WATER);
 let tool = 'missile';
 const toolsEl = $('tools');
@@ -27,7 +36,7 @@ for (const t of TOOLS) {
   toolsEl.appendChild(b);
 }
 const hintEl = $('hint');
-const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ]: tools</span>';
+const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ], L G J U B K H V I: tools · O: time of day</span>';
 const CONTROLS_TOUCH = '<span class="ctl">Tap: use tool · Drag: pan · Pinch: zoom · ⟲ ⟳: rotate</span>';
 let hintHideT = 0;
 function setHint(html) {
@@ -103,14 +112,23 @@ let mouseDown = false, holdT = 0, paused = false, slow = false;
 function useTool(x, y, z, shift) {
   initAudio();
   switch (tool) {
-    case 'missile': launchMissile(x + rr(-0.5, 0.5), y, z + rr(-0.5, 0.5)); break;
+    case 'missile': { const a = pickAircraft(lastPointer.x, lastPointer.y); if (a) launchMissile(a.pos.x, a.pos.y, a.pos.z, a); else launchMissile(x + rr(-0.5, 0.5), y, z + rr(-0.5, 0.5)); break; }
     case 'bomber': spawnBomber(x, z); break;
     case 'tank': spawnTank(x, z); break;
     case 'apache':
       if (!heli || !heli.alive || heli.leaving) spawnHeli(x, z);
-      else { piloting = true; heliIn.aim.set(x, y, z); heliIn.aimSet = true; fireHellfire(x, y, z); }
+      else { const a = pickAircraft(lastPointer.x, lastPointer.y); if (a) { x = a.pos.x; y = a.pos.y; z = a.pos.z; } piloting = true; heliIn.aim.set(x, y, z); heliIn.aimSet = true; fireHellfire(x, y, z); }
       updateHint(); break;
     case 'plane': spawnPlane(x, y, z); break;
+    case 'jumbo': spawnPlane(x, y, z, true); break;
+    case 'laser': startLaser(); break;
+    case 'pet': if (shift) spawnPet(x, z); else steerPet(x, z); break;
+    case 'ufo': spawnUfo(x, z); break;
+    case 'blackhole': spawnBlackHole(x, z); break;
+    case 'volcano': spawnVolcano(x, z); break;
+    case 'sinkhole': spawnSinkhole(x, z); break;
+    case 'wave': spawnRogueWave(x, z); break;
+    case 'iceberg': spawnIceberg(x, z); break;
     case 'quake': startQuake(x, z); break;
     case 'tornado': spawnTornado(x, z); break;
     case 'tsunami': startTsunami(x, z); break;
@@ -159,7 +177,7 @@ cvs.addEventListener('pointerdown', e => {
   }
   if (e.button === 2 || e.button === 1) { dragging = true; lastX = e.clientX; lastY = e.clientY; return; }
   if (e.button !== 0) return;
-  pickAt(e.clientX, e.clientY);
+  pickAt(e.clientX, e.clientY); lastPointer = { x: e.clientX, y: e.clientY };
   mouseDown = true; holdT = 0.25;
   useTool(mouseW.x, mouseW.y, mouseW.z, e.shiftKey);
 }, { passive: false });
@@ -207,7 +225,7 @@ cvs.addEventListener('wheel', e => { zoomBy(e.deltaY > 0 ? 1.1 : 1 / 1.1); e.pre
 function updateHold(dt) {
   if (gesture && gesture.kind === 'tap' && touches.size === 1) {
     holdT -= dt;
-    if (holdT <= 0 && (tool === 'missile' || tool === 'worm' || tool === 'fire')) {
+    if (holdT <= 0 && (tool === 'missile' || tool === 'worm' || tool === 'fire' || tool === 'laser')) {
       gesture.kind = 'hold'; mouseDown = true; holdT = 0;
       useTool(mouseW.x, mouseW.y, mouseW.z, false);
     }
@@ -224,7 +242,7 @@ addEventListener('keydown', e => {
   if (k === 'q') camAngleTarget += Math.PI / 2;
   if (k === 'e') camAngleTarget -= Math.PI / 2;
   if (k === 't') toggleSlow(); if (k === 'p') togglePause(); if (k === 'm') toggleSound();
-  if (k === 'c') clearHazards(); if (k === 'n') openMenu();
+  if (k === 'c') clearHazards(); if (k === 'n') openMenu(); if (k === 'o') cycleTimeMode();
   if (k === 'escape' && piloting) { leaveHeli(); updateHint(); }
   if (k === ' ') e.preventDefault();
 });
@@ -241,6 +259,7 @@ function togglePause() { paused = !paused; bPause.classList.toggle('on', paused)
 function toggleSound() { soundOn = !soundOn; initAudio(); if (master) master.gain.value = soundOn ? 0.5 : 0; bSound.querySelector('.ic').textContent = soundOn ? '🔊' : '🔇'; bSound.classList.toggle('on', !soundOn); }
 bSlow.onclick = toggleSlow; bPause.onclick = togglePause; bSound.onclick = toggleSound;
 $('bClear').onclick = clearHazards;
+$('bTime').onclick = () => { initAudio(); cycleTimeMode(); };
 $('bNew').onclick = () => openMenu();
 $('bRotL').onclick = () => { camAngleTarget += Math.PI / 2; };
 $('bRotR').onclick = () => { camAngleTarget -= Math.PI / 2; };
@@ -286,7 +305,7 @@ function updatePilotUi() {
 // ---------------------------------------------------------------------------
 let menuOpen = false, firstMenu = true;
 const menuEl = $('menu');
-const pick = { loc: LOC, type: TYPE };
+const pick = { loc: LOC, type: TYPE, size: SIZE, fest: FEST };
 function renderMenu() {
   const locs = $('mLocs'), types = $('mTypes');
   locs.innerHTML = ''; types.innerHTML = '';
@@ -303,7 +322,22 @@ function renderMenu() {
     b.onclick = () => { pick.type = id; renderMenu(); };
     types.appendChild(b);
   }
-  const same = pick.loc === LOC && pick.type === TYPE;
+  const sizes = $('mSizes'), fests = $('mFests');
+  sizes.innerHTML = ''; fests.innerHTML = '';
+  for (const [id, S] of Object.entries(CITY_SIZES)) {
+    const space = LOCATIONS[pick.loc].domes;
+    const b = document.createElement('button'); b.className = 'card' + (pick.size === id ? ' on' : '');
+    b.innerHTML = `<span class="big">${S.icon}</span><b>${space ? S.alt : S.name}</b><small>${S.desc}</small>`;
+    b.onclick = () => { pick.size = id; renderMenu(); };
+    sizes.appendChild(b);
+  }
+  for (const [id, F] of Object.entries(FESTS)) {
+    const b = document.createElement('button'); b.className = 'card' + (pick.fest === id ? ' on' : '');
+    b.innerHTML = `<span class="big">${F.icon}</span><b>${F.name}</b><small>${F.desc}</small>`;
+    b.onclick = () => { pick.fest = id; renderMenu(); };
+    fests.appendChild(b);
+  }
+  const same = pick.loc === LOC && pick.type === TYPE && pick.size === SIZE && pick.fest === FEST;
   $('mGo').textContent = firstMenu && same ? 'Start destroying' : 'Build this city';
   $('mResume').style.display = firstMenu ? 'none' : '';
 }
@@ -311,14 +345,14 @@ function openMenu() { menuOpen = true; renderMenu(); menuEl.classList.add('on');
 function closeMenu() { menuOpen = false; firstMenu = false; menuEl.classList.remove('on'); }
 $('mGo').onclick = () => {
   initAudio();
-  const same = pick.loc === LOC && pick.type === TYPE;
+  const same = pick.loc === LOC && pick.type === TYPE && pick.size === SIZE && pick.fest === FEST;
   if (firstMenu && same) { closeMenu(); updateHint(); return; }
-  saveSettings(pick.loc, pick.type);
+  saveSettings(pick.loc, pick.type, pick.size, pick.fest);
   $('loading').classList.add('on');
   setTimeout(() => location.replace(location.pathname), 30);
 };
 $('mResume').onclick = closeMenu;
-$('cityName').textContent = `${PLANET.icon} ${typeName()} · ${PLANET.name}`;
+$('cityName').textContent = `${PLANET.icon} ${typeName()} ${sizeName().toLowerCase()} · ${PLANET.name}${FEST !== 'none' ? ' ' + FESTS[FEST].icon : ''}`;
 
 // ---------------------------------------------------------------------------
 //  HUD

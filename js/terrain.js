@@ -130,6 +130,7 @@ function terrainColor(h, slope, x, z, shore, out) {
       if (h > 6) out.lerp(tmpC2.setRGB(0.36, 0.46, 0.26), smoothstep(6, 20, h));
       if (slope > 0.75) out.lerp(tmpC2.setRGB(0.47 + n2 * 0.04, 0.43, 0.38), smoothstep(0.75, 1.4, slope));
       if (h > 26) out.lerp(tmpC2.setRGB(0.93, 0.95, 0.98), smoothstep(26, 34, h + n * 6));
+      if (FEST === 'christmas') out.lerp(tmpC2.setRGB(0.93, 0.95, 0.99), 0.78 + n2 * 0.08);
     }
   } else if (LOC === 'moon') {
     const g = 0.52 + n * 0.08 + n2 * 0.025 + clamp(slope * 0.05, 0, 0.08);

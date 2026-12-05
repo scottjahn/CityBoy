@@ -54,6 +54,8 @@ function simulate(dt, rdt) {
   updateMeteors(dt);
   updateNukes(dt);
   updateWorms(dt);
+  updateAir(dt);
+  updateExtras(dt);
   updateFires(dt);
   if (dirtyB.size) { const list = [...dirtyB]; dirtyB.clear(); for (const b of list) checkSupport(b); }
   updateThreat(dt);
@@ -67,6 +69,7 @@ function simulate(dt, rdt) {
   updateRings(dt);
   updateBolts(dt);
   updateStorm(dt);
+  updateAmbience(dt);
   updateWaterMesh(dt);
   for (const f of flashLights) { f.t += dt; f.l.intensity = f.peak * Math.max(0, 1 - f.t * 4); }
   shake.amt *= Math.exp(-dt * 3.5);
@@ -97,7 +100,7 @@ function afterSim(rdt) {
     arrow.position.set(ax, Math.max(WL, terrainH(ax, az)) + 1, az);
     arrow.quaternion.setFromUnitVectors(UP, tmpV.set(dx, 0, dz));
   }
-  sun.position.set(camTarget.x + 70, camTarget.y + 160, camTarget.z + 30); sun.target.position.copy(camTarget);
+  sun.position.copy(camTarget).addScaledVector(sunDir, 180); sun.target.position.copy(camTarget);
   placeCam();
   hudT -= rdt; if (hudT <= 0) { hudT = 0.25; updateHud(); }
   const r0 = performance.now();

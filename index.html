@@ -144,6 +144,7 @@
   <button class="btn" id="bNew"><span class="ic">🏙️</span><span class="nm">New city</span><span class="k">N</span></button>
   <button class="btn" id="bSlow"><span class="ic">🐢</span><span class="nm">Slow-mo</span><span class="k">T</span></button>
   <button class="btn" id="bPause"><span class="ic">⏸</span><span class="nm">Pause</span><span class="k">P</span></button>
+  <button class="btn" id="bTime"><span class="ic">🌗</span><span class="nm">Day / night</span><span class="k">O</span></button>
   <button class="btn" id="bSound"><span class="ic">🔊</span><span class="nm">Sound</span><span class="k">M</span></button>
   <button class="btn" id="bClear"><span class="ic">🧯</span><span class="nm">Clear hazards</span><span class="k">C</span></button>
   <button class="btn touchonly" id="bRotL"><span class="ic">⟲</span></button>
@@ -168,9 +169,13 @@
     <div class="sub">Isometric disaster sandbox — pick a world and a city, then wreck it.</div>
     <h2>Location</h2>
     <div class="cards" id="mLocs"></div>
-    <h2>City type</h2>
+    <h2>Terrain</h2>
     <div class="cards" id="mTypes"></div>
-    <div class="tips">🚁 Fly the Apache yourself · 🌊 Tsunamis &amp; 🌧️ floods send citizens running for high ground · 🫧 On the Moon and Mars, crack a biodome and the air rushes out.</div>
+    <h2>Size</h2>
+    <div class="cards" id="mSizes"></div>
+    <h2>Celebration</h2>
+    <div class="cards" id="mFests"></div>
+    <div class="tips">🔦 Hold the laser to melt anything · 🐱 Unleash a giant pet · ✈️ Shoot down airliners and 747s · 🚁 Fly the Apache yourself · 🌙 Full day / night cycle · 🫧 On the Moon, people bounce and domes crack.</div>
     <div class="row"><button class="ghost" id="mResume">Back to the city</button><button class="go" id="mGo">Start destroying</button></div>
   </div>
 </div>
@@ -192,8 +197,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 window.THREE = THREE; window.mergeGeometries = mergeGeometries;
 // game scripts share one global scope and run in this order
-for (const f of ['core', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'ui', 'main']) {
-  const s = document.createElement('script'); s.src = 'js/' + f + '.js'; s.async = false; document.body.appendChild(s);
+// on a local dev server, never reuse a cached script
+const bust = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? '?t=' + Date.now() : '';
+for (const f of ['core', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'air', 'extras', 'ambience', 'ui', 'main']) {
+  const s = document.createElement('script'); s.src = 'js/' + f + '.js' + bust; s.async = false; document.body.appendChild(s);
 }
 </script>
 </body>

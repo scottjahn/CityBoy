@@ -23,6 +23,16 @@ function roadY(e, sa, x, z) {
   }
   return groundAt(x, z);
 }
+// emergency vehicles: prefer the road that heads toward (tx, tz)
+function nextEdgeToward(node, cameFrom, tx, tz) {
+  let best = null, bd = 1e9;
+  for (const e of NODES[node].edges) {
+    if (!edgeOpen(e) || e === cameFrom) continue;
+    const o = NODES[e.a === node ? e.b : e.a], d = Math.hypot(o.x - tx, o.z - tz) + rand() * 6;
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best || nextEdge(node, cameFrom);
+}
 function nextEdge(node, cameFrom) {
   const opts = [];
   for (const e of NODES[node].edges) {
@@ -34,9 +44,11 @@ function nextEdge(node, cameFrom) {
 }
 
 // ---------------------------------------------------------------------------
-//  Cars
+//  Vehicles: cars, taxis, vans, buses, trucks, police, ambulances, fire engines, tractors, rovers.
+//  One shared body + dark-parts mesh (scaled per kind) plus optional extras (light bar, taxi sign,
+//  ladder, tractor wheels) and head / tail lights that glow at night.
 // ---------------------------------------------------------------------------
-const C_MAX = PLANET.domes ? 30 : 100;
+const C_MAX = Math.round((PLANET.domes ? 30 : 100) * SZ.cars) + 18;
 const carBodyGeo = mergeGeometries([new THREE.BoxGeometry(1, 0.42, 2).translate(0, 0.38, 0), new THREE.BoxGeometry(0.88, 0.06, 0.92).translate(0, 0.95, -0.12)]);
 const carDarkGeo = mergeGeometries([
   new THREE.BoxGeometry(0.84, 0.34, 1.0).translate(0, 0.76, -0.1),
@@ -44,19 +56,71 @@ const carDarkGeo = mergeGeometries([
 ]);
 const carBody = new THREE.InstancedMesh(carBodyGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), C_MAX);
 const carDark = new THREE.InstancedMesh(carDarkGeo, new THREE.MeshLambertMaterial({ color: 0x23272e }), C_MAX);
-for (const m of [carBody, carDark]) { m.castShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); for (let i = 0; i < C_MAX; i++) m.setMatrixAt(i, ZERO_M); scene.add(m); }
+const headMat = new THREE.MeshBasicMaterial({ color: 0x777766, toneMapped: false }), tailMat = new THREE.MeshBasicMaterial({ color: 0x551111, toneMapped: false });
+const EXTRA = {
+  bar: new THREE.InstancedMesh(new THREE.BoxGeometry(0.72, 0.11, 0.2).translate(0, 1.03, -0.12), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), C_MAX),
+  sign: new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.17, 0.16).translate(0, 1.06, -0.12), new THREE.MeshLambertMaterial({ color: 0xfff3b0, emissive: 0x332a00 }), C_MAX),
+  ladder: new THREE.InstancedMesh(mergeGeometries([new THREE.BoxGeometry(0.08, 0.08, 1.7).translate(-0.17, 1.05, -0.15), new THREE.BoxGeometry(0.08, 0.08, 1.7).translate(0.17, 1.05, -0.15),
+    ...[-0.8, -0.4, 0, 0.4, 0.8].map(z => new THREE.BoxGeometry(0.34, 0.05, 0.05).translate(0, 1.05, z - 0.15))]), new THREE.MeshLambertMaterial({ color: 0xc9c9c9 }), C_MAX),
+  wheels: new THREE.InstancedMesh(mergeGeometries([-0.52, 0.52].map(x => new THREE.CylinderGeometry(0.46, 0.46, 0.2, 10).rotateZ(Math.PI / 2).translate(x, 0.46, -0.45))), new THREE.MeshLambertMaterial({ color: 0x1b1d21 }), C_MAX),
+  head: new THREE.InstancedMesh(mergeGeometries([-0.3, 0.3].map(x => new THREE.BoxGeometry(0.2, 0.1, 0.05).translate(x, 0.46, 1.01))), headMat, C_MAX),
+  tail: new THREE.InstancedMesh(mergeGeometries([-0.34, 0.34].map(x => new THREE.BoxGeometry(0.18, 0.1, 0.05).translate(x, 0.46, -1.01))), tailMat, C_MAX),
+};
+for (const m of [carBody, carDark, ...Object.values(EXTRA)]) { m.castShadow = m !== EXTRA.head && m !== EXTRA.tail; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); for (let i = 0; i < C_MAX; i++) m.setMatrixAt(i, ZERO_M); scene.add(m); }
+for (let i = 0; i < C_MAX; i++) EXTRA.bar.setColorAt(i, tmpC.setHex(0xff2020));
 const CAR_COLS = PLANET.domes ? [0xf2f2f2, 0xe9e9e9, 0xffb703, 0xdfe7ee] : [0xd62828, 0x1d3557, 0xf1faee, 0x2a9d8f, 0xe9c46a, 0x6c757d, 0x111111, 0xffffff, 0x8ecae6, 0xbc4749, 0x588157, 0xf77f00];
+const VEH = {
+  car:       { s: [1, 1, 1] },
+  van:       { s: [1.05, 1.25, 1.2], cols: [0xf1f1f1, 0x6c757d, 0x1d3557, 0xe9c46a] },
+  bus:       { s: [1.15, 1.35, 2.5], cols: [0xf4c430, 0x2a9d8f, 0xd62828] },
+  truck:     { s: [1.12, 1.55, 2.6], cols: [0xf4f4f4, 0x8d99ae, 0xbc4749, 0x264653] },
+  taxi:      { s: [1, 1, 1], cols: [0xf6c90e], extras: ['sign'] },
+  police:    { s: [1, 1, 1.05], cols: [0x1d3557, 0xf1f1f1], extras: ['bar'], siren: true, emergency: true },
+  ambulance: { s: [1.1, 1.35, 1.4], cols: [0xf4f4f4], extras: ['bar'], siren: true, emergency: true },
+  fire:      { s: [1.15, 1.35, 2.3], cols: [0xc1121f], extras: ['bar', 'ladder'], siren: true, emergency: true },
+  tractor:   { s: [0.95, 1.15, 0.85], cols: [0x2d6a4f, 0xd62828, 0x3a5a40], extras: ['wheels'], slow: true },
+};
+const VEH_MIX = PLANET.domes ? { car: 0.85, van: 0.15 }
+  : SIZE === 'farm' ? { car: 0.35, tractor: 0.3, truck: 0.2, van: 0.15 }
+  : SIZE === 'village' ? { car: 0.6, van: 0.12, tractor: 0.1, bus: 0.06, truck: 0.08, police: 0.04 }
+  : SIZE === 'mega' ? { car: 0.45, taxi: 0.22, van: 0.08, bus: 0.1, truck: 0.08, police: 0.05, ambulance: 0.01, fire: 0.01 }
+  : { car: 0.58, taxi: 0.1, van: 0.1, bus: 0.07, truck: 0.08, police: 0.04, ambulance: 0.015, fire: 0.015 };
+function pickVehicle() { let r = rand(); for (const k in VEH_MIX) { r -= VEH_MIX[k]; if (r <= 0) return k; } return 'car'; }
 const cars = [];
+const freeCarSlots = [];
 const cp = { x: 0, z: 0, yaw: 0, sa: 0 };
-function spawnCar(e, from, s) {
-  if (cars.length >= C_MAX) return null;
-  const bus = !PLANET.domes && rand() < 0.08, van = !bus && rand() < 0.15;
-  const c = { idx: cars.length, e, from, s, st: 0, speed: 0, vmax: rr(5.5, 8), lane: 1.0, x: 0, y: 0, z: 0, yaw: 0,
-    vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, wx: 0, wz: 0, t: 0, panic: 0, burn: 0, stuck: 0,
-    sx: bus ? 1.15 : van ? 1.05 : 1, sy: bus ? 1.35 : van ? 1.25 : 1, sz: bus ? 2.5 : van ? 1.2 : 1,
-    col: bus ? 0xf4c430 : pickOne(CAR_COLS) };
-  carBody.setColorAt(c.idx, tmpC.setHex(c.col)); if (carBody.instanceColor) carBody.instanceColor.needsUpdate = true;
-  cars.push(c); return c;
+function spawnCar(e, from, s, kind = pickVehicle()) {
+  let idx;
+  if (freeCarSlots.length) idx = freeCarSlots.pop();
+  else if (cars.length < C_MAX) idx = cars.length;
+  else return null;
+  const V = VEH[kind];
+  const c = { idx, kind, e, from, s, st: 0, speed: 0, vmax: V.slow ? rr(2.5, 3.5) : rr(5.5, 8) * (V.emergency ? 1.25 : 1), lane: 1.0, x: 0, y: 0, z: 0, yaw: 0,
+    vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, wx: 0, wz: 0, t: 0, panic: 0, burn: 0, stuck: 0, spray: 0,
+    sx: V.s[0], sy: V.s[1], sz: V.s[2], col: V.cols ? pickOne(V.cols) : pickOne(CAR_COLS), extras: V.extras || [], siren: !!V.siren };
+  carBody.setColorAt(idx, tmpC.setHex(c.col)); if (carBody.instanceColor) carBody.instanceColor.needsUpdate = true;
+  for (const k in EXTRA) EXTRA[k].setMatrixAt(idx, ZERO_M);
+  if (idx === cars.length) cars.push(c); else cars[idx] = c;
+  return c;
+}
+// emergency services head for the latest trouble
+const incident = { x: 0, z: 0, t: -99, lost: 0 };
+let dispatchT = 4;
+function dispatchEmergency(dt) {
+  if (PLANET.domes) return;
+  dispatchT -= dt; if (dispatchT > 0) return;
+  dispatchT = rr(1.5, 3);
+  const trouble = stats.cellsLost - incident.lost > 25 || fires.length > 2;
+  if (!trouble) return;
+  incident.lost = stats.cellsLost;
+  let n = 0; for (const c of cars) if (c.st === 0 && VEH[c.kind].emergency) n++;
+  if (n >= (SIZE === 'mega' ? 14 : 9)) return;
+  const kind = fires.length > 2 && rand() < 0.5 ? 'fire' : rand() < 0.6 ? 'police' : 'ambulance';
+  const open = EDGES.filter(e => edgeOpen(e)); if (!open.length) return;
+  let best = null, bd = -1; // arrive from the far side of town
+  for (let k = 0; k < 8; k++) { const e = pickOne(open), A = NODES[e.a], d = Math.hypot(A.x - incident.x, A.z - incident.z); if (d > bd) { bd = d; best = e; } }
+  const c = spawnCar(best, rand() < 0.5 ? best.a : best.b, 3, kind);
+  if (c && rand() < 0.4) toast(kind === 'fire' ? '🚒 Fire crews responding' : kind === 'police' ? '🚓 Police on the way' : '🚑 Ambulance dispatched', 'emerg', 6);
 }
 function wreckCar(c, vx = 0, vy = 0, vz = 0) {
   if (c.st === 4) return;
@@ -65,11 +129,16 @@ function wreckCar(c, vx = 0, vy = 0, vz = 0) {
   c.burn = rand() < 0.5 ? rr(6, 14) : 0;
   carBody.setColorAt(c.idx, tmpC.setHex(c.col).multiplyScalar(0.35)); carBody.instanceColor.needsUpdate = true;
 }
-function removeCar(c) { c.st = 4; carBody.setMatrixAt(c.idx, ZERO_M); carDark.setMatrixAt(c.idx, ZERO_M); }
+function removeCar(c) {
+  if (c.dead) return;
+  c.st = 4; carBody.setMatrixAt(c.idx, ZERO_M); carDark.setMatrixAt(c.idx, ZERO_M);
+  for (const k in EXTRA) EXTRA[k].setMatrixAt(c.idx, ZERO_M);
+  c.dead = true; freeCarSlots.push(c.idx);
+}
 function initTraffic() {
   const open = EDGES.filter(e => edgeOpen(e));
   if (!open.length) return;
-  const N = PLANET.domes ? 22 : 80;
+  const N = Math.round((PLANET.domes ? 22 : 80) * SZ.cars);
   for (let n = 0; n < N; n++) {
     const e = pickOne(open), from = rand() < 0.5 ? e.a : e.b;
     spawnCar(e, from, rr(3, e.len - 3));
@@ -82,6 +151,22 @@ function updateCars(dt) {
       // drive
       c.panic = Math.max(0, c.panic - dt);
       let target = c.panic > 0 ? c.vmax * 1.7 : c.vmax;
+      if (c.kind === 'fire') { // stop at the nearest blaze and hose it down
+        c.spray -= dt;
+        if (c.spray <= 0) {
+          c.spray = 0.4; c.hose = null; let bd = 11;
+          for (const f of fires) { const d = Math.hypot(f.x - c.x, f.z - c.z); if (d < bd) { bd = d; c.hose = f; } }
+          if (!c.hose && fires.length) { const f = fires[(rand() * fires.length) | 0]; c.goalX = f.x; c.goalZ = f.z; incident.t = Math.max(incident.t, time - 30); }
+        }
+        if (c.hose && fires.includes(c.hose)) {
+          target = 0;
+          const f = c.hose; f.life -= dt * 2.2;
+          if (rand() < dt * 30) {
+            const dx = f.x - c.x, dz = f.z - c.z, dy = f.y - c.y - 1.2, l = Math.hypot(dx, dz) + 0.01;
+            spawnFx(smokePool, c.x, c.y + 1.3, c.z, dx / l * 9 + rr(-.6, .6), dy * 1.1 + 4 + rr(-.5, .5), dz / l * 9 + rr(-.6, .6), 1.0, 0.18, 0.5, 0xcfe8ff, 0xffffff, 0.4, -G * 0.6);
+          }
+        } else c.hose = null;
+      }
       for (const o of cars) { // keep distance from the car ahead in this lane
         if (o === c || o.st !== 0 || o.e !== c.e || o.from !== c.from) continue;
         const gap = o.s - c.s; if (gap > 0 && gap < 3.4 * c.sz) target = Math.min(target, Math.max(0, (gap - 2.4 * c.sz)) * 2.5);
@@ -90,7 +175,9 @@ function updateCars(dt) {
       c.s += c.speed * dt;
       if (c.s >= c.e.len - 2) {
         const node = c.from === c.e.a ? c.e.b : c.e.a;
-        const ne = nextEdge(node, c.e);
+        let ne;
+        if (c.siren && time - incident.t < 60) ne = nextEdgeToward(node, c.e, c.goalX !== undefined ? c.goalX : incident.x, c.goalZ !== undefined ? c.goalZ : incident.z);
+        else ne = nextEdge(node, c.e);
         if (!ne) { c.s = c.e.len - 2; c.speed = 0; }
         else { c.e = ne; c.from = node; c.s = 2; }
       }
@@ -157,9 +244,21 @@ function updateCars(dt) {
     }
     dummy.position.set(c.x, c.y, c.z); dummy.rotation.set(c.rx, c.yaw, c.rz); dummy.scale.set(c.sx, c.sy, c.sz); dummy.updateMatrix();
     carBody.setMatrixAt(c.idx, dummy.matrix); carDark.setMatrixAt(c.idx, dummy.matrix);
+    for (const k of c.extras) EXTRA[k].setMatrixAt(c.idx, dummy.matrix);
+    if (c.st === 0 || c.st === 3) { EXTRA.head.setMatrixAt(c.idx, dummy.matrix); EXTRA.tail.setMatrixAt(c.idx, dummy.matrix); }
+    else { EXTRA.head.setMatrixAt(c.idx, ZERO_M); EXTRA.tail.setMatrixAt(c.idx, ZERO_M); }
+    if (c.siren) {
+      const on = c.st === 0 && Math.floor(time * 6 + c.idx) % 2 === 0;
+      EXTRA.bar.setColorAt(c.idx, tmpC.setHex(c.st !== 0 ? 0x333333 : c.kind === 'police' ? (on ? 0xff2020 : 0x2050ff) : c.kind === 'ambulance' ? (on ? 0xff2020 : 0xffffff) : (on ? 0xff2020 : 0xffc400)));
+      sirenDirty = true;
+    }
   }
   carBody.instanceMatrix.needsUpdate = carDark.instanceMatrix.needsUpdate = true;
+  for (const k in EXTRA) EXTRA[k].instanceMatrix.needsUpdate = true;
+  if (sirenDirty) { EXTRA.bar.instanceColor.needsUpdate = true; sirenDirty = false; }
+  dispatchEmergency(dt);
 }
+let sirenDirty = false;
 function carsPanic(x, z, R) { for (const c of cars) if (c.st === 0 && Math.hypot(c.x - x, c.z - z) < R) c.panic = rr(6, 12); }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +267,7 @@ function carsPanic(x, z, R) { for (const c of cars) if (c.st === 0 && Math.hypot
 const boats = [];
 const BOAT_KINDS = {
   speed: { len: 2.6, speed: 6.5 }, sail: { len: 3, speed: 2.6 }, ferry: { len: 6.5, speed: 3.2 }, cargo: { len: 11, speed: 2.2 },
+  cruise: { len: 16, speed: 1.8 }, laker: { len: 15, speed: 1.6 },
 };
 function makeBoat(kind) {
   const g = new THREE.Group();
@@ -189,6 +289,29 @@ function makeBoat(kind) {
     const d2 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.55, 2.4), white); d2.position.set(0, 1.42, 0.2); g.add(d2);
     const win = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.22, 4.4), dark); win.position.set(0, 0.88, -0.3); g.add(win);
     const fun = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 0.9, 8), lam(0xd62828)); fun.position.set(0, 2.0, -0.6); g.add(fun);
+  } else if (kind === 'cruise') {
+    // white superstructure stacked deck on deck, rows of cabin windows, a pool and twin funnels
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.5, 16), lam(0x1d3557)); hull.position.y = 0.1; g.add(hull);
+    const bow = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 1.5, 3, 1).rotateY(Math.PI / 6), lam(0x1d3557)); bow.scale.z = 1.4; bow.position.set(0, 0.1, 8.4); g.add(bow);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.25, 16.02), lam(0xd62828)); boot.position.y = -0.5; g.add(boot);
+    for (let d = 0; d < 5; d++) {
+      const w = 3.4 - d * 0.22, L = 13.6 - d * 1.5, y = 1.2 + d * 0.62;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.6, L), white); deck.position.set(0, y, -0.4 + d * 0.15); g.add(deck);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.16, L - 0.6), d < 3 ? lam(0x5fa8d3) : dark); win.position.set(0, y + 0.06, -0.4 + d * 0.15); g.add(win);
+    }
+    const pool = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.05, 2.2), lam(0x48cae4)); pool.position.set(0, 4.12, 1.6); g.add(pool);
+    for (const z of [-2.6, -4.6]) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.4, 1.4), lam(0xf4f4f4)); f.position.set(0, 4.7, z); g.add(f); const cap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.35, 1.42), lam(0xd62828)); cap.position.set(0, 5.25, z); g.add(cap); }
+    const br = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.45, 0.9), white); br.position.set(0, 3.7, 5.3); g.add(br);
+  } else if (kind === 'laker') {
+    // long, low lake freighter: pilot house at the bow, engine house at the stern, hatches in between
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.3, 15), lam(0x8c2f1f)); g.add(hull);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 15), lam(0x6b6b6b)); deck.position.y = 0.68; g.add(deck);
+    for (let k = 0; k < 9; k++) { const h = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.9), lam(0x9a9a9a)); h.position.set(0, 0.82, 4.8 - k * 1.2); g.add(h); }
+    const fw = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 1.3), white); fw.position.set(0, 1.4, 6.6); g.add(fw);
+    const fwin = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.3, 1.32), dark); fwin.position.set(0, 1.85, 6.6); g.add(fwin);
+    const aft = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.6, 2.2), white); aft.position.set(0, 1.5, -6.3); g.add(aft);
+    const st = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.1, 0.7), lam(0x222222)); st.position.set(0, 2.8, -6.6); g.add(st);
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 9), lam(0x444444)); boom.position.set(0.9, 1.3, -1); boom.rotation.y = 0.12; g.add(boom);
   } else {
     const hull = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.2, 11), lam(0x7a1f1f)); g.add(hull);
     const deck = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.12, 11), lam(0x3a3a3a)); deck.position.y = 0.62; g.add(deck);
@@ -210,10 +333,10 @@ function spawnBoat(kind, x, z) {
 function initBoats() {
   if (!HAS_WATER) return;
   const big = TYPE === 'coastal' || TYPE === 'island';
-  const plan = big ? ['cargo', 'cargo', 'ferry', 'ferry', 'sail', 'sail', 'sail', 'sail', 'speed', 'speed', 'speed', 'speed', 'speed']
-    : TYPE === 'river' ? ['speed', 'speed', 'sail', 'sail', 'speed', 'sail', 'speed'] : ['sail', 'speed', 'sail', 'speed'];
+  const plan = big ? ['cruise', 'laker', 'cargo', 'cargo', 'ferry', 'ferry', 'sail', 'sail', 'sail', 'sail', 'speed', 'speed', 'speed', 'speed', 'speed']
+    : TYPE === 'river' ? ['laker', 'speed', 'speed', 'sail', 'sail', 'speed', 'sail', 'speed'] : ['sail', 'speed', 'sail', 'speed'];
   for (const kind of plan) {
-    const need = BOAT_KINDS[kind].len * 0.4 + 1.2;
+    const need = Math.min(4.5, BOAT_KINDS[kind].len * 0.4 + 1.2);
     for (let n = 0; n < 400; n++) {
       let x, z;
       if (TYPE === 'river' && rand() < 0.8) { z = rr(-HALF + 5, HALF - 5); x = riverX(z) + rr(-1.5, 1.5); }
@@ -226,7 +349,8 @@ function initBoats() {
 function sinkBoat(b) {
   if (b.st === 2) return;
   b.st = 2; b.t = 0; stats.boats++;
-  toast(b.kind === 'cargo' ? '🚢 SHIP SUNK!' : '⛵ Boat sunk', 'boat', 1);
+  if (b.kind === 'cruise') { const lost = 40 + (rand() * 80 | 0); stats.dead += lost; toast(`🛳️ CRUISE SHIP SINKING! ${lost} lost`, 'boat', 1); }
+  else toast(b.kind === 'cargo' || b.kind === 'laker' ? '🚢 SHIP SUNK!' : b.kind === 'ferry' ? '⛴️ Ferry sunk!' : '⛵ Boat sunk', 'boat', 1);
 }
 function updateBoats(dt) {
   for (let k = boats.length - 1; k >= 0; k--) {
@@ -245,7 +369,7 @@ function updateBoats(dt) {
         b.speed += (b.vmax - b.speed) * dt * 0.5;
         const nx = b.x + hx * b.speed * dt, nz = b.z + hz * b.speed * dt;
         if (waterSurf(nx, nz) - groundAt(nx, nz) > 0.6 && cellAt(nx, ws + 0.4, nz) < 0) { b.x = nx; b.z = nz; }
-        b.pitch = Math.sin(time * 1.7 + k) * 0.03; b.roll = Math.sin(time * 1.3 + k * 2) * 0.05 - b.turn * 0.06;
+        b.pitch = Math.sin(time * 1.7 + k) * 0.03; b.roll = Math.sin(time * 1.3 + k * 2) * 0.05 - b.turn * 0.06 + (b.heel || 0) * Math.cos(time * 5); if (b.heel) b.heel *= 1 - Math.min(1, dt * 0.8);
         if (b.kind === 'speed' && rand() < dt * 8) spawnFx(smokePool, b.x - hx * 1.4, ws + 0.1, b.z - hz * 1.4, -hx * 2 + rr(-.5, .5), rr(0.5, 1.5), -hz * 2 + rr(-.5, .5), 0.8, 0.25, 0.6, 0xffffff, 0xdcefff, 1, -4);
       }
       b.y = ws;
@@ -270,7 +394,7 @@ function updateBoats(dt) {
       b.t += dt; b.y -= dt * 0.35; b.pitch += dt * 0.05; b.roll += dt * 0.03;
       if (b.t < 6 && rand() < dt * 6) smoke(b.x + rr(-1, 1), b.y + 1.2, b.z + rr(-1, 1), 0, rr(1, 2), 0, rr(3, 5), 0.8, 2.4, 0x1e1e1e, 0x666666);
       if (b.t < 4 && rand() < dt * 10) fire(b.x + rr(-1, 1), b.y + 0.8, b.z + rr(-1, 1), 0, rr(1, 3), 0, 0.6, 0.6, 1.2);
-      if (b.y < fl - 2 || b.t > 14) { scene.remove(b.g); boats.splice(k, 1); continue; }
+      if (b.y < fl - 2 - b.len * 0.15 || b.t > 14 + b.len * 0.5) { scene.remove(b.g); boats.splice(k, 1); continue; }
     } else if (b.st === 3) {
       b.y = Math.max(fl, ws > fl + 0.6 ? ws : fl);
       if (ws - fl > 1.2 && f.strong) b.st = 1;
@@ -318,6 +442,8 @@ function hitVehicles(x, y, z, r, power, src) {
     const d = Math.hypot(t.x - x, t.z - z);
     if (d < r + 1.5) { t.hp -= power * (1 - d / (r + 1.5)) * 5; if (t.hp <= 0) destroyTank(t); }
   }
+  if (AIRCRAFT.length) hitAircraft(x, y, z, r, power);
+  if (pets.length && !petBlast && power > 8) for (const p of pets) if (p.state !== 'drop' && Math.hypot(p.x - x, p.z - z) < 16 + r && Math.abs(y - p.y - 12) < 18) annoyPet(p, x, z);
   if (heli && heli.alive) {
     const d = heli.pos.distanceTo(tmpV3.set(x, y, z));
     if (d < r + 2 && src !== 'heli') { heli.hp -= power * (1 - d / (r + 2)) * 3; }

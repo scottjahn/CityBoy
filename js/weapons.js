@@ -46,13 +46,15 @@ function projectileImpact(p) {
     case 'round': explode(p.x, p.y, p.z, 1.1, 7, { src: 'heli', noCrater: true, noScorch: rand() < 0.6 }); break;
     case 'meteor': meteorImpact(p); break;
     case 'nuke': detonateNuke(p.x, p.y, p.z); break;
+    case 'lava': explode(p.x, p.y, p.z, 2.4, 10, { fire: true, noCrater: true }); scorch(p.x, p.z, 1.8, 'rgba(40,14,6,0.7)'); addFire(p.x, p.y + 0.5, p.z, rr(4, 9)); break;
   }
 }
 function updateProjectiles(dt) {
   for (let k = projectiles.length - 1; k >= 0; k--) {
     const p = projectiles[k];
     p.t += dt; p.vy -= p.g * dt;
-    if (p.kind === 'hellfire' && p.t > 0.25) { // guided
+    if (p.track) { if (AIRCRAFT.includes(p.track)) { p.tx = p.track.pos.x; p.ty = p.track.pos.y; p.tz = p.track.pos.z; } else p.track = null; }
+    if ((p.kind === 'hellfire' && p.t > 0.25) || (p.track && p.t > 0.15)) { // guided
       tmpV.set(p.tx - p.x, p.ty - p.y, p.tz - p.z).normalize().multiplyScalar(78);
       const k2 = Math.min(1, dt * 7);
       p.vx += (tmpV.x - p.vx) * k2; p.vy += (tmpV.y - p.vy) * k2; p.vz += (tmpV.z - p.vz) * k2;
@@ -76,6 +78,10 @@ function updateProjectiles(dt) {
         }
       }
       if (hit) break;
+      if (AIRCRAFT.length && p.kind !== 'nuke' && p.kind !== 'meteor' && aircraftAt(p.x, p.y, p.z, 0.3)) {
+        if (p.kind === 'bullet') { aircraftAt(p.x, p.y, p.z, 0.3).hit(0.8); hit = true; break; }
+        projectileImpact(p); hit = true; break;
+      }
       if (p.kind === 'bullet') {
         const pi = personNear3(p.x, p.y, p.z, 0.5); if (pi >= 0) { killPerson(pi, p.vx * 0.04, 2.5, p.vz * 0.04); hit = true; break; }
         if (c >= 0) {
@@ -108,11 +114,12 @@ function updateProjectiles(dt) {
     }
   }
 }
-function launchMissile(tx, ty, tz) {
+function launchMissile(tx, ty, tz, track) {
   const a = rand() * 6.28;
   const sx = tx + Math.cos(a) * 55, sy = Math.max(95, TOPY + 20), sz = tz + Math.sin(a) * 55;
   tmpV.set(tx - sx, ty - sy, tz - sz).normalize().multiplyScalar(72);
-  addProjectile('missile', missileMesh(), sx, sy, sz, tmpV.x, tmpV.y, tmpV.z, 0);
+  const p = addProjectile('missile', missileMesh(), sx, sy, sz, tmpV.x, tmpV.y, tmpV.z, 0);
+  if (track) Object.assign(p, { track, tx, ty, tz });
 }
 
 // ---------------------------------------------------------------------------
@@ -183,13 +190,14 @@ function updateBombers(dt) {
   }
 }
 
-function spawnPlane(tx, ty, tz) {
-  const g = makeAirliner(); scene.add(g);
+function spawnPlane(tx, ty, tz, jumbo) {
+  const g = jumbo ? make747() : makeAirliner(); scene.add(g);
+  const k = jumbo ? 1.35 : 1; g.scale.setScalar(jumbo ? 1.1 : 1);
   const a = rand() * 6.28;
   const pos = new THREE.Vector3(tx + Math.sin(a) * 150, Math.max(62, ty + 40), tz + Math.cos(a) * 150);
-  const vel = new THREE.Vector3(tx, ty + 1.5, tz).sub(pos).normalize().multiplyScalar(44);
-  planes.push({ g, pos, vel });
-  toast('✈️ Mayday! Mayday!', 'plane', 1);
+  const vel = new THREE.Vector3(tx, ty + 1.5, tz).sub(pos).normalize().multiplyScalar(jumbo ? 40 : 44);
+  planes.push({ g, pos, vel, k });
+  toast(jumbo ? '✈️ JUMBO JET — Mayday! Mayday!' : '✈️ Mayday! Mayday!', 'plane', 1);
 }
 function updatePlanes(dt) {
   for (let k = planes.length - 1; k >= 0; k--) {
@@ -200,9 +208,11 @@ function updatePlanes(dt) {
       p.pos.addScaledVector(p.vel, h);
       tmpV.copy(p.vel).normalize();
       const sideX = tmpV.z, sideZ = -tmpV.x;
-      if (cellAt(p.pos.x + tmpV.x * 8, p.pos.y + tmpV.y * 8, p.pos.z + tmpV.z * 8) >= 0 ||
-          cellAt(p.pos.x + sideX * 9, p.pos.y, p.pos.z + sideZ * 9) >= 0 ||
-          cellAt(p.pos.x - sideX * 9, p.pos.y, p.pos.z - sideZ * 9) >= 0 || p.pos.y < groundAt(p.pos.x, p.pos.z) + 1 ||
+      const K = p.k || 1, n8 = 8 * Math.min(1, K), s9 = 9 * Math.min(1.2, K);
+      if (cellAt(p.pos.x + tmpV.x * n8, p.pos.y + tmpV.y * n8, p.pos.z + tmpV.z * n8) >= 0 ||
+          cellAt(p.pos.x + sideX * s9, p.pos.y, p.pos.z + sideZ * s9) >= 0 ||
+          cellAt(p.pos.x - sideX * s9, p.pos.y, p.pos.z - sideZ * s9) >= 0 || p.pos.y < groundAt(p.pos.x, p.pos.z) + 1 ||
+          (HAS_WATER && p.pos.y < waterSurf(p.pos.x, p.pos.z) + 0.5) ||
           DOMES.some(d => d.intact && domeRoom(d, p.pos.x + tmpV.x * 8, p.pos.y, p.pos.z + tmpV.z * 8) < 1)) { crashed = true; break; }
     }
     p.g.position.copy(p.pos);
@@ -215,15 +225,16 @@ function updatePlanes(dt) {
   }
 }
 function crashPlane(p) {
+  const K = p.k || 1;
   const nose = tmpV.copy(p.vel).normalize().clone();
   const hl = Math.hypot(nose.x, nose.z) || 1;
   const fx = nose.x / hl, fz = nose.z / hl;
-  const x = p.pos.x + nose.x * 6, z = p.pos.z + nose.z * 6, y = Math.max(groundAt(x, z) + 1, p.pos.y + nose.y * 6);
-  explode(x, y, z, 7.5, 24, { fire: true });
-  for (let k = 1; k <= 4; k++) {
+  const x = p.pos.x + nose.x * 6 * Math.min(1, K), z = p.pos.z + nose.z * 6 * Math.min(1, K), y = Math.max(groundAt(x, z) + 1, p.pos.y + nose.y * 6);
+  explode(x, y, z, 7.5 * K, 24 * Math.sqrt(K), { fire: true });
+  for (let k = 1; k <= Math.round(4 * K); k++) {
     after(k * 0.11, () => {
       const ex = x + fx * k * 5.5, ez = z + fz * k * 5.5, ey = Math.max(groundAt(ex, ez) + 1, y - k * 1.2 + rr(-1, 1));
-      explode(ex, ey, ez, 6 - k * 0.5, 20 - k * 2, { fire: true });
+      explode(ex, ey, ez, Math.max(3, (6 - k * 0.5) * Math.sqrt(K)), Math.max(10, 20 - k * 2), { fire: true });
     });
   }
   for (let i = 0; i < 60; i++) {

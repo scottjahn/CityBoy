@@ -17,20 +17,51 @@ const CITY_TYPES = {
   mountain: { name: 'Mountain', icon: '⛰️', alt: { moon: 'Highlands', mars: 'Highlands' },  desc: 'Valley town ringed by peaks' },
   island:   { name: 'Island',   icon: '🏝️', alt: { moon: 'Mesa', mars: 'Mesa' },           desc: 'Surrounded by sea on all sides' },
 };
+const CITY_SIZES = {
+  farm:    { name: 'Farm',      icon: '🚜', desc: 'Fields, barns, silos and cows',     alt: 'Greenhouse farm' },
+  village: { name: 'Village',   icon: '🏡', desc: 'Small houses, a church, fields',    alt: 'Small outpost' },
+  town:    { name: 'City',      icon: '🏙️', desc: 'Downtown towers and suburbs',       alt: 'Colony' },
+  mega:    { name: 'Mega city', icon: '🌆', desc: 'Everything bigger. Much bigger.',   alt: 'Mega colony' },
+};
+const FESTS = {
+  none:      { name: 'None',      icon: '🚫', desc: 'An ordinary day' },
+  christmas: { name: 'Christmas', icon: '🎄', desc: 'Snow, lights, a giant tree, Santa' },
+  halloween: { name: 'Halloween', icon: '🎃', desc: 'Pumpkins, spooky lights, bats' },
+  newyear:   { name: 'New Year',  icon: '🎆', desc: 'Fireworks all night long' },
+};
+// default celebration follows the calendar
+function seasonFest() {
+  const d = new Date(), m = d.getMonth(), day = d.getDate();
+  if ((m === 11 && day === 31) || (m === 0 && day <= 2)) return 'newyear';
+  if (m === 11) return 'christmas';
+  if (m === 9 && day >= 15) return 'halloween';
+  return 'none';
+}
 const SETTINGS = (() => {
   let s = {};
   try { s = JSON.parse(localStorage.getItem('cityboy.settings') || '{}'); } catch (e) { }
   const q = new URLSearchParams(location.search);
   let loc = q.get('loc') || s.loc || 'earth', type = q.get('type') || s.type || 'coastal';
+  let size = q.get('size') || s.size || 'town', fest = q.get('fest') || s.fest || seasonFest();
   if (!LOCATIONS[loc]) loc = 'earth';
   if (!CITY_TYPES[type]) type = 'coastal';
-  return { loc, type };
+  if (!CITY_SIZES[size]) size = 'town';
+  if (!FESTS[fest]) fest = 'none';
+  return { loc, type, size, fest };
 })();
-function saveSettings(loc, type) {
-  try { localStorage.setItem('cityboy.settings', JSON.stringify({ loc, type })); } catch (e) { }
+function saveSettings(loc, type, size, fest) {
+  try { localStorage.setItem('cityboy.settings', JSON.stringify({ loc, type, size, fest })); } catch (e) { }
 }
-const LOC = SETTINGS.loc, TYPE = SETTINGS.type, PLANET = LOCATIONS[LOC];
+const LOC = SETTINGS.loc, TYPE = SETTINGS.type, SIZE = SETTINGS.size, FEST = SETTINGS.fest, PLANET = LOCATIONS[LOC];
 const typeName = () => (PLANET.water ? CITY_TYPES[TYPE].name : CITY_TYPES[TYPE].alt[LOC]);
+const sizeName = () => (PLANET.domes ? CITY_SIZES[SIZE].alt : CITY_SIZES[SIZE].name);
+// per-size knobs: building height multiplier, how much of the grid is built up, traffic & pedestrians
+const SZ = {
+  farm:    { hK: 0.3,  build: 0.0,  cars: 0.35, peds: 0.25, edgeDrop: 0.4 },
+  village: { hK: 0.35, build: 0.42, cars: 0.5,  peds: 0.55, edgeDrop: 0.15 },
+  town:    { hK: 1,    build: 1,    cars: 1,    peds: 1,    edgeDrop: 0 },
+  mega:    { hK: 1.75, build: 1,    cars: 1.3,  peds: 1.25, edgeDrop: 0 },
+}[SIZE];
 
 // ---------------------------------------------------------------------------
 //  Constants & helpers
@@ -39,7 +70,7 @@ const BLOCKS = 7, BLOCK = 12, ROAD = 4;
 const CITY = BLOCKS * (BLOCK + ROAD) + ROAD;       // 116 cells across the street grid
 const MAP = 160, HALF = MAP / 2;                   // simulation grid (city + surrounding terrain)
 const COFF = (MAP - CITY) / 2;                     // grid offset of the street grid
-const MAXH = 100;                                  // occupancy grid height
+const MAXH = SIZE === 'mega' ? 150 : 100;           // occupancy grid height
 const G = 24 * PLANET.g;                           // gravity (game units)
 const HAS_WATER = PLANET.water;
 const WL = HAS_WATER ? 0 : -1e9;                   // still-water level (sea, rivers, lakes)

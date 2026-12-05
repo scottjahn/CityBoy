@@ -5,23 +5,26 @@ A 3D isometric city-destruction sandbox built with Three.js. You can install it 
 **Play:** https://scottjahn.github.io/CityBoy/
 
 ## Cities
-Pick a **location** and a **city type** from the start menu (**New city**, or `N`):
-- **Earth:** sea, rivers, boats, cars, stores, balconies.
-- **Moon / Mars:** low gravity. The cities sit under biodomes that can be breached. Rovers replace cars.
-- **Types:** plains, coastal, river (with bridges), mountain, island.
+Pick a **location**, **terrain**, **size** and **celebration** from the start menu (**New city**, or `N`):
+- **Earth:** sea, rivers, boats (up to cruise ships and lake freighters), cars, buses, trucks, police, fire engines and ambulances, stores and balconies. Cities have an airport where airliners land and take off.
+- **Moon / Mars:** low gravity, so people bound around in big hops. The cities sit under biodomes that can be breached. Rovers replace cars.
+- **Terrain:** plains, coastal, river (with bridges), mountain, island.
+- **Size:** farm, village (small houses with pitched roofs and a church), city, mega city (much taller buildings and supertall towers).
+- **Celebration:** Christmas (snow, lights, a giant tree, Santa's sleigh), Halloween (a giant jack-o'-lantern, pumpkins, bats), New Year (fireworks). The default follows the calendar.
+- A full **day / night cycle** with lit windows, street lamps and headlights. Use the 🌗 button or `O` to choose cycle, always day, or always night.
 
-You can also link straight to a city with `?loc=mars&type=mountain`.
+You can also link straight to a city with `?loc=mars&type=mountain&size=village&fest=halloween`.
 
 ## Tools
-Missiles · Bomber · Tank · **Apache** (fly it yourself) · Plane crash · Earthquake · Tornado · Tsunami · Flood · Fire · Lightning storm · Meteor shower · Nuke · Infinity Worm
+Missiles · Bomber · Tank · **Apache** (fly it yourself) · Plane crash · Earthquake · Tornado · Tsunami · Flood · Fire · Lightning storm · Meteor shower · Nuke · Infinity Worm · **Orbital laser** (hold to burn) · **Giant pet** (kitten, puppy or bunny) · Boeing 747 · UFO · Black hole · Volcano · Sinkhole · Rogue wave · Iceberg
 
-Tsunami and Flood only appear on Earth. When water comes, citizens run for higher ground or climb into sturdy buildings.
+Missiles, Hellfires, bullets and the laser can shoot down airliners, UFOs and Santa; downed aircraft crash where they fall. Tsunami, Flood, Rogue wave and Iceberg only appear on Earth. When water comes, citizens run for higher ground or climb into sturdy buildings.
 
 ## Controls
 **Desktop:**
-- **Tools:** left-click to use the selected tool. Keys `1`–`9`, `0`, `-`, `=`, `[`, `]` select tools.
+- **Tools:** left-click to use the selected tool. Keys `1`–`9`, `0`, `-`, `=`, `[`, `]`, `L` `G` `J` `U` `B` `K` `H` `V` `I` select tools.
 - **Camera:** right-drag or WASD to pan, wheel to zoom, `Q`/`E` to rotate.
-- **Game:** `T` slow-mo, `P` pause, `M` mute, `C` clear hazards.
+- **Game:** `T` slow-mo, `P` pause, `M` mute, `C` clear hazards, `O` time of day.
 
 **Apache:**
 - WASD to fly, `R`/`F` to climb or descend.
@@ -29,7 +32,7 @@ Tsunami and Flood only appear on Earth. When water comes, citizens run for highe
 - `Esc` to exit.
 
 **Touch:**
-- **Tools:** tap to use the tool, hold for a barrage.
+- **Tools:** tap to use the tool, hold for a barrage (or to keep the laser burning).
 - **Camera:** drag to pan, pinch to zoom. Rotate and fullscreen have buttons.
 - **Apache:** joystick, plus on-screen FIRE, GUN and ▲▼ buttons.
 
@@ -39,4 +42,4 @@ python -m http.server 8137
 ```
 then open http://localhost:8137.
 
-GitHub Pages deploys the site from `.github/workflows/pages.yml` on every push to `main`. If you change the list of files the game loads, bump `VERSION` in `sw.js`. To regenerate the icons, run `python tools/make_icons.py`.
+GitHub Pages deploys the site from `.github/workflows/pages.yml` on every push to `main`. Bump `VERSION` in `sw.js` whenever the game changes, and add any new file to its `FILES` list (see `CLAUDE.md`). CI also stamps `VERSION` with the commit SHA. To regenerate the icons, run `python tools/make_icons.py`.

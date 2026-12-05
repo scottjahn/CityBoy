@@ -52,6 +52,45 @@ for (let j = 0; j <= BLOCKS; j++) for (let i = 0; i <= BLOCKS; i++) {
   if (i < BLOCKS) EDGES.push(classifyEdge(nodeAt(i, j), nodeAt(i + 1, j)));
   if (j < BLOCKS) EDGES.push(classifyEdge(nodeAt(i, j), nodeAt(i, j + 1)));
 }
+// ---------------------------------------------------------------------------
+//  Airport (Earth cities): a runway, taxiway, apron and terminal along one edge of the grid,
+//  taking the two outermost block rows of the flattest dry side
+// ---------------------------------------------------------------------------
+let AIRPORT = null;
+if (LOC === 'earth' && (SIZE === 'town' || SIZE === 'mega') && TYPE !== 'mountain' && TYPE !== 'island') {
+  let best = null;
+  for (const horiz of [true, false]) for (const outer of [0, BLOCKS]) {
+    const dir = outer === 0 ? 1 : -1, in1 = outer + dir, in2 = outer + 2 * dir;
+    const aOut = RC[outer] - dir * 3, aIn = RC[in2] - dir * 2.5;
+    const u0 = RC[0] - 2, u1 = RC[BLOCKS] + 2;
+    let mn = 1e9, mx = -1e9, wet = 0, n = 0, sum = 0;
+    for (let u = u0; u <= u1; u += 2) for (let a = Math.min(aOut, aIn); a <= Math.max(aOut, aIn); a += 2) {
+      const h = horiz ? rawAt(u, a) : rawAt(a, u); n++; sum += h;
+      if (h < LAND) wet++; mn = Math.min(mn, h); mx = Math.max(mx, h);
+    }
+    if (wet > n * 0.02 || mx - mn > 9) continue;
+    const score = mx - mn + rand() * 2;
+    if (!best || score < best.score) best = { score, horiz, outer, in1, in2, dir, aOut, aIn, u0, u1, L: Math.max(1, Math.round(sum / n)) };
+  }
+  if (best) {
+    AIRPORT = best;
+    const line = n => best.horiz ? n.j : n.i;
+    for (const e of EDGES) { const la = line(NODES[e.a]), lb = line(NODES[e.b]); if (la === best.outer || la === best.in1 || lb === best.outer || lb === best.in1) e.kind = 'none'; }
+  }
+}
+// across = distance from the airport's outer edge toward town, along = position down the runway
+const apW = (along, across) => { const a = AIRPORT.aOut + AIRPORT.dir * across; return AIRPORT.horiz ? [along, a] : [a, along]; };
+const inAirport = (x, z) => {
+  if (!AIRPORT) return false;
+  const u = AIRPORT.horiz ? x : z, a = AIRPORT.horiz ? z : x;
+  return u >= AIRPORT.u0 - 2 && u <= AIRPORT.u1 + 2 && (a - AIRPORT.aOut) * AIRPORT.dir >= -1 && (a - AIRPORT.aIn) * AIRPORT.dir <= 0.5;
+};
+// farms and villages: thinner country road network
+if (SZ.edgeDrop) for (const e of EDGES) {
+  if (e.kind === 'none') continue;
+  const A = NODES[e.a], B = NODES[e.b], mid = Math.hypot((A.x + B.x) / 2, (A.z + B.z) / 2);
+  if (mid > 22 && rand() < SZ.edgeDrop * (e.kind === 'bridge' ? 0.5 : 1)) e.kind = 'none';
+}
 for (const e of EDGES) if (e.kind !== 'none') { NODES[e.a].edges.push(e); NODES[e.b].edges.push(e); }
 for (const n of NODES) if (!n.edges.length) n.ok = false;
 
@@ -109,9 +148,18 @@ for (const e of EDGES) {
     for (let o = -2; o <= 2; o++) e.horiz ? setV(gx, gz + o, h) : setV(gx + o, gz, h);
   }
 }
+if (AIRPORT) {
+  const { u0, u1, aOut, aIn, horiz, L } = AIRPORT;
+  for (let u = Math.floor(u0) - 1; u <= Math.ceil(u1) + 1; u++) for (let a = Math.floor(Math.min(aOut, aIn)) - 1; a <= Math.ceil(Math.max(aOut, aIn)); a++) {
+    const [x, z] = horiz ? [u, a] : [a, u];
+    if (inAirport(x, z)) setV(Math.round(x + HALF), Math.round(z + HALF), L);
+  }
+}
+const LOT_DEPTH = SIZE === 'mega' ? 1 : SIZE === 'village' || SIZE === 'farm' ? 4 : 3;
 function splitLots(x, z, w, d, out, depth) {
-  if (depth < 3 && rand() < 0.88) {
-    const canX = w >= 10, canZ = d >= 10;
+  if (depth < LOT_DEPTH && rand() < (SIZE === 'mega' ? 0.6 : 0.88)) {
+    const minS = SIZE === 'village' || SIZE === 'farm' ? 7 : 10;
+    const canX = w >= minS, canZ = d >= minS;
     if (canX && (!canZ || rand() < 0.5)) { const s = Math.round(w * rr(.4, .6)); splitLots(x, z, s, d, out, depth + 1); splitLots(x + s, z, w - s, d, out, depth + 1); return; }
     if (canZ) { const s = Math.round(d * rr(.4, .6)); splitLots(x, z, w, s, out, depth + 1); splitLots(x, z + s, w, d - s, out, depth + 1); return; }
   }
@@ -119,33 +167,88 @@ function splitLots(x, z, w, d, out, depth) {
 }
 const BLOCKINFO = [];
 const planLots = [];
+function addLot(info, x0, z0, w, d, extra) {
+  let mn = 1e9, mx = -1e9, sum = 0, n = 0;
+  for (let z = z0; z <= z0 + d; z++) for (let x = x0; x <= x0 + w; x++) { const h = hvRaw[vI(x, z)]; mn = Math.min(mn, h); mx = Math.max(mx, h); sum += h; n++; }
+  if (mn < LAND || mx - mn > 8) return null;
+  const L = Math.max(1, Math.round(sum / n));
+  const { ox, oz } = info;
+  const lot = Object.assign({ x0, z0, w, d, L, info, edgeX0: x0 === ox + 1, edgeX1: x0 + w === ox + BLOCK - 1, edgeZ0: z0 === oz + 1, edgeZ1: z0 + d === oz + BLOCK - 1 }, extra);
+  info.lots.push(lot); planLots.push(lot);
+  for (let z = z0; z <= z0 + d; z++) for (let x = x0; x <= x0 + w; x++) setV(x, z, L);
+  return lot;
+}
+const airportBlock = (bx, bz) => AIRPORT && (AIRPORT.horiz ? bz : bx) === (AIRPORT.outer === 0 ? 0 : BLOCKS - 1) ||
+  AIRPORT && (AIRPORT.horiz ? bz : bx) === (AIRPORT.outer === 0 ? 1 : BLOCKS - 2);
+const CROPS = ['#d9c26a', '#7fa33a', '#8a6844', '#a58fcf', '#e6c03a', '#5e8f3a', '#c9a456'];
+const MID = (BLOCKS - 1) / 2;
 for (let bx = 0; bx < BLOCKS; bx++) for (let bz = 0; bz < BLOCKS; bz++) {
   const ox = blockGX(bx), oz = blockGX(bz);
   const info = { bx, bz, ox, oz, use: 'empty', dome: blockDome(bx, bz), lots: [] };
   BLOCKINFO.push(info);
+  if (airportBlock(bx, bz)) { info.use = 'airport'; continue; }
   let dry = 0, tot = 0;
   for (let z = oz; z <= oz + BLOCK; z += 2) for (let x = ox; x <= ox + BLOCK; x += 2) { tot++; if (hvRaw[vI(x, z)] >= LAND) dry++; }
   if (dry < tot * 0.5) { info.use = 'water'; continue; }
-  const cxm = ox + BLOCK / 2 - HALF, czm = oz + BLOCK / 2 - HALF;
+  const cxm = ox + BLOCK / 2 - HALF, czm = oz + BLOCK / 2 - HALF, bd = Math.hypot(cxm, czm);
   if (PLANET.domes && !info.dome) { info.use = rand() < 0.75 ? 'solar' : 'pad'; continue; }
-  const downtown = clamp(1 - Math.hypot(cxm, czm) / 64, 0, 1);
-  if ((!PLANET.domes && ((bx === 1 && bz === 5) || (bx === 5 && bz === 2) || (downtown < 0.5 && rand() < 0.07))) ||
-      (PLANET.domes && info.dome && info.dome.H < 30 && rand() < 0.2)) { info.use = 'park'; continue; }
+  const centre = bx === Math.floor(MID) && bz === Math.floor(MID);
+  if (SIZE === 'farm' || SIZE === 'village') {
+    if (centre) { info.use = 'park'; info.green = true; continue; }   // village green
+    const hamlet = SIZE === 'farm' ? Math.abs(bx - MID) + Math.abs(bz - MID) <= 1.01 : bd < 42;
+    if (!hamlet) {
+      if (PLANET.domes) { info.use = 'field'; info.crop = '#6fae52'; continue; }
+      const r = rand();
+      if (r < (SIZE === 'farm' ? 0.3 : 0.18)) { info.use = 'farm'; }
+      else if (SIZE === 'village' && r < 0.35) { info.use = 'park'; continue; }
+      else { info.use = 'field'; info.crop = pickOne(CROPS); info.pasture = rand() < 0.3; continue; }
+      // farmstead: farmhouse, barn and silos on small flattened pads
+      const flip = rand() < 0.5;
+      const P = (x, z, w, d) => flip ? [ox + z, oz + x, d, w] : [ox + x, oz + z, w, d];
+      addLot(info, ...P(1, 1, 4, 4), { special: 'farmhouse' });
+      addLot(info, ...P(6, 1, 5, 6), { special: 'barn', along: flip ? 'x' : 'z' });
+      addLot(info, ...P(7, 8, 3, 3), { special: 'silo' });
+      if (rand() < 0.6) addLot(info, ...P(2, 8, 3, 3), { special: 'silo' });
+      continue;
+    }
+  }
+  const downtown = clamp(1 - bd / 64, 0, 1);
+  if (SIZE !== 'farm' && SIZE !== 'village' &&
+      ((!PLANET.domes && ((bx === 1 && bz === 5) || (bx === 5 && bz === 2) || (SIZE !== 'mega' && downtown < 0.5 && rand() < 0.07))) ||
+       (PLANET.domes && info.dome && info.dome.H < 30 && rand() < 0.2))) { info.use = 'park'; continue; }
   info.use = 'build';
   const lots = [];
   splitLots(ox, oz, BLOCK, BLOCK, lots, 0);
   for (const [lx, lz, lw, ld] of lots) {
     const x0 = lx + 1, z0 = lz + 1, w = lw - 2, d = ld - 2;
     if (w < 2 || d < 2) continue;
-    let mn = 1e9, mx = -1e9, sum = 0, n = 0;
-    for (let z = z0; z <= z0 + d; z++) for (let x = x0; x <= x0 + w; x++) { const h = hvRaw[vI(x, z)]; mn = Math.min(mn, h); mx = Math.max(mx, h); sum += h; n++; }
-    if (mn < LAND || mx - mn > 8) continue;
-    const L = Math.max(1, Math.round(sum / n));
-    const lot = { x0, z0, w, d, L, info, edgeX0: x0 === ox + 1, edgeX1: x0 + w === ox + BLOCK - 1, edgeZ0: z0 === oz + 1, edgeZ1: z0 + d === oz + BLOCK - 1 };
-    info.lots.push(lot); planLots.push(lot);
-    for (let z = z0; z <= z0 + d; z++) for (let x = x0; x <= x0 + w; x++) setV(x, z, L);
+    addLot(info, x0, z0, w, d);
   }
   if (!info.lots.length) info.use = 'park';
+}
+// village church: the biggest lot beside the green
+if (SIZE === 'village' || SIZE === 'farm') {
+  let best = null;
+  for (const l of planLots) if (!l.special && Math.abs(l.info.bx - MID) + Math.abs(l.info.bz - MID) <= 1.01 && l.w >= 3 && l.d >= 5 && (!best || l.w * l.d > best.w * best.d)) best = l;
+  if (best) best.special = 'church';
+}
+// the celebration centrepiece (giant tree / pumpkin) goes in the park nearest the centre
+let FEATURE = null;
+if (FEST === 'christmas' || FEST === 'halloween') {
+  let best = null, bd = 1e9;
+  for (const info of BLOCKINFO) {
+    if (info.use !== 'park') continue;
+    const d = Math.hypot(info.ox + BLOCK / 2 - HALF, info.oz + BLOCK / 2 - HALF);
+    if (d < bd) { bd = d; best = info; }
+  }
+  if (best) {
+    const cx = best.ox + BLOCK / 2, cz = best.oz + BLOCK / 2;
+    let sum = 0, n = 0; for (let z = cz - 4; z <= cz + 4; z++) for (let x = cx - 4; x <= cx + 4; x++) { sum += hvRaw[vI(x, z)]; n++; }
+    const L = Math.max(1, Math.round(sum / n));
+    for (let z = cz - 5; z <= cz + 5; z++) for (let x = cx - 5; x <= cx + 5; x++) setV(x, z, L);
+    FEATURE = { info: best, cx, cz, L, kind: FEST === 'christmas' ? 'tree' : 'pumpkin' };
+    best.feature = FEATURE.kind;
+  }
 }
 // relax the free vertices inside town so sidewalks, parks and lot edges blend smoothly
 {
@@ -229,7 +332,42 @@ for (const info of BLOCKINFO) {
     gctx.font = `bold ${5 * PX}px sans-serif`; gctx.fillStyle = '#e8d24a'; gctx.textAlign = 'center'; gctx.textBaseline = 'middle';
     gctx.fillText('H', X + W / 2, Z + W / 2);
   }
-  for (const l of info.lots) { gctx.fillStyle = '#9d9a91'; gctx.fillRect(l.x0 * PX - 3, l.z0 * PX - 3, l.w * PX + 6, l.d * PX + 6); }
+  if (info.use === 'field') { // crop rows
+    const along = (info.bx + info.bz) % 2 === 0;
+    gctx.fillStyle = info.pasture ? '#7fa64f' : info.crop; gctx.fillRect(X, Z, W, W);
+    if (!info.pasture) {
+      gctx.fillStyle = PLANET.domes ? 'rgba(255,255,255,0.55)' : 'rgba(40,30,10,0.22)';
+      for (let k = 0.6; k < BLOCK; k += 1.1) along ? gctx.fillRect(X, Z + k * PX, W, 0.35 * PX) : gctx.fillRect(X + k * PX, Z, 0.35 * PX, W);
+    }
+    gctx.strokeStyle = PLANET.domes ? '#e8eef2' : '#6b5a3a'; gctx.lineWidth = 0.25 * PX; gctx.strokeRect(X + 0.3 * PX, Z + 0.3 * PX, W - 0.6 * PX, W - 0.6 * PX);
+  } else if (info.use === 'farm') { // farmyard: dirt and a paddock
+    gctx.fillStyle = '#9b8a62'; gctx.fillRect(X, Z, W, W);
+    gctx.fillStyle = '#86a552'; gctx.fillRect(X + 0.6 * PX, Z + 6.6 * PX, W - 1.2 * PX, 4.8 * PX);
+    gctx.strokeStyle = '#f1ead8'; gctx.lineWidth = 0.18 * PX; gctx.strokeRect(X + 0.6 * PX, Z + 6.6 * PX, W - 1.2 * PX, 4.8 * PX);
+  }
+  for (const l of info.lots) { gctx.fillStyle = l.special ? '#a89c80' : '#9d9a91'; gctx.fillRect(l.x0 * PX - 3, l.z0 * PX - 3, l.w * PX + 6, l.d * PX + 6); }
+  if (FEST === 'christmas' && !PLANET.domes && info.use !== 'water') { gctx.fillStyle = 'rgba(246,249,255,0.62)'; gctx.fillRect(X, Z, W, W); }
+}
+if (AIRPORT) paintAirport();
+function paintAirport() {
+  const quad = (a0, a1, c0, c1, style) => { // along a0..a1, across c0..c1
+    const [x0, z0] = apW(a0, c0), [x1, z1] = apW(a1, c1);
+    gctx.fillStyle = style; gctx.fillRect(gpt(Math.min(x0, x1)), gpt(Math.min(z0, z1)), Math.abs(x1 - x0) * PX, Math.abs(z1 - z0) * PX);
+  };
+  const { u0, u1 } = AIRPORT, D = Math.abs(AIRPORT.aIn - AIRPORT.aOut);
+  quad(u0 - 2, u1 + 2, -1, D, FEST === 'christmas' ? '#e9eef2' : '#7c9f55');            // grass
+  quad(u0 + 1, u1 - 1, 5, 11, '#3b3e44');                                                  // runway
+  quad(u0 + 1, u1 - 1, 5.25, 5.45, '#f2f2f2'); quad(u0 + 1, u1 - 1, 10.55, 10.75, '#f2f2f2');
+  for (let a = u0 + 12; a < u1 - 12; a += 4) quad(a, a + 2.2, 7.9, 8.1, '#f2f2f2');           // centreline
+  for (const end of [u0 + 2, u1 - 5]) for (let c = 5.8; c < 10.4; c += 0.7) quad(end, end + 3, c, c + 0.35, '#f2f2f2'); // thresholds
+  quad(u0 + 4, u1 - 4, 14.2, 16.6, '#4a4d53');                                              // taxiway
+  quad(u0 + 4, u1 - 4, 15.3, 15.5, '#e8c547');
+  for (const a of [u0 + 6, -20, 20, u1 - 6]) quad(a - 1.2, a + 1.2, 11, 14.2, '#4a4d53');    // links
+  quad(-34, 34, 16.6, D - 0.5, '#a9aaa6');                                                   // apron
+  for (let a = -30; a <= 30; a += 12) quad(a - 0.1, a + 0.1, 17, 26, '#e8c547');
+  gctx.save(); gctx.fillStyle = '#f2f2f2'; gctx.font = `bold ${3 * PX}px sans-serif`; gctx.textAlign = 'center'; gctx.textBaseline = 'middle';
+  for (const [a, t] of [[u0 + 8, AIRPORT.horiz ? '09' : '18'], [u1 - 8, AIRPORT.horiz ? '27' : '36']]) { const [x, z] = apW(a, 8); gctx.fillText(t, gpt(x), gpt(z)); }
+  gctx.restore();
 }
 paintRoads();
 buildGroundMeshes();
@@ -272,43 +410,116 @@ const SIGN_BG = ['#c0392b', '#1e6091', '#2d6a4f', '#6a4c93', '#d35400', '#283618
 const FACES = [[-1, 0], [1, 0], [0, -1], [0, 1]]; // -x, +x, -z, +z
 const faceRot = f => f === 0 ? -Math.PI / 2 : f === 1 ? Math.PI / 2 : f === 2 ? Math.PI : 0;
 
+// a solid (or hollow) block of cells — used for barns, silos, the airport, the holiday centrepiece
+function boxCells(b, x0, z0, w, d, y0, h, col, mesh, anchor, jitter = 0.05) {
+  const base = new THREE.Color(col);
+  for (let k = 0; k < h; k++) for (let x = x0; x < x0 + w; x++) for (let z = z0; z < z0 + d; z++) {
+    tmpC.copy(base).multiplyScalar(1 + rr(-jitter, jitter));
+    addCell(x, y0 + k, z, b, tmpC.getHex(), mesh, anchor && k === 0);
+  }
+}
+// stepped gable roof over a w×d footprint (ridge along the longer side unless told otherwise)
+function gableRoof(b, x0, z0, w, d, y0, col, ridgeX) {
+  const alongX = ridgeX === undefined ? w >= d : ridgeX;
+  const span = alongX ? d : w;
+  for (let r = 0; 2 * r < span; r++) {
+    for (let x = x0; x < x0 + w; x++) for (let z = z0; z < z0 + d; z++) {
+      const c = alongX ? z - z0 : x - x0;
+      if (c < r || c >= span - r) continue;
+      if (r > 0 && c > r && c < span - r - 1) continue; // only the stepped edge of each layer + the ridge
+      tmpC.setHex(col).multiplyScalar(rr(0.92, 1.06));
+      addCell(x, y0 + r, z, b, tmpC.getHex(), M_PLAIN, false);
+    }
+  }
+}
+const ROOF_COLS = FEST === 'christmas' && !PLANET.domes ? [0xf2f5fa, 0xe8edf3, 0xf7f9fc] : [0x8c3b2a, 0x5b4636, 0x3d4f5c, 0x7a2e2e, 0x4a5a3c, 0x6b3e2e];
+const SMALL = SIZE === 'village' || SIZE === 'farm';
+function finishBuilding(b, w, d, occK) {
+  b.total = b.alive = b.cells.length;
+  b.ground = 0; for (const c of b.cells) if (cellList[c * 7 + 6]) b.ground++;
+  b.occ = Math.round(w * d * Math.max(1, b.h) * occK);
+}
 for (const lot of planLots) {
-  const { x0, z0, w, d, L, info } = lot;
+  let { x0, z0, w, d } = lot;
+  const { L, info } = lot;
   const lcx = x0 + w / 2 - HALF, lcz = z0 + d / 2 - HALF;
   const dome = info.dome;
-  const dtC = TYPE === 'mountain' ? 52 : 66;
+  // farm buildings & the church: hand-built shapes
+  if (lot.special === 'barn') {
+    const b = newBuilding({ kind: 'barn', x0, z0, w, d, h: 3, base: L, cx: lcx, cz: lcz, weak: rr(0.9, 1.3) });
+    const red = PLANET.domes ? 0xdfe5ea : pickOne([0xa4302a, 0x8e2a24, 0xb5452e]);
+    boxCells(b, x0, z0, w, d, L, 3, red, M_PLAIN, true);
+    gableRoof(b, x0, z0, w, d, L + 3, FEST === 'christmas' ? 0xf2f5fa : 0x3b3b3f, lot.along === 'x');
+    finishBuilding(b, w, d, 0.05); continue;
+  }
+  if (lot.special === 'silo') {
+    const b = newBuilding({ kind: 'silo', x0, z0, w: 3, d: 3, h: 9, base: L, cx: lcx, cz: lcz, weak: 1.1 });
+    const hh = 7 + (rand() * 4 | 0), col = PLANET.domes ? 0xc8d0d8 : pickOne([0xb9bcbf, 0xd2d4d6, 0x9aa2a8]);
+    for (let k = 0; k < hh + 2; k++) for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) {
+      if (k >= hh && (x !== 1 || z !== 1) && !(k === hh && (x === 1 || z === 1))) continue; // domed cap
+      tmpC.setHex(k >= hh ? 0x7d858c : col).multiplyScalar(k % 2 ? 0.95 : 1.03);
+      addCell(x0 + x, L + k, z0 + z, b, tmpC.getHex(), M_PLAIN, k === 0);
+    }
+    finishBuilding(b, 3, 3, 0); continue;
+  }
+  if (lot.special === 'church') {
+    const b = newBuilding({ kind: 'church', x0, z0, w, d, h: 4, base: L, cx: lcx, cz: lcz, weak: rr(0.8, 1.1) });
+    const stone = PLANET.domes ? 0xeef1f4 : 0xe6e1d6, alongX = w >= d;
+    boxCells(b, x0, z0, w, d, L, 4, stone, M_RES, true);
+    gableRoof(b, x0, z0, w, d, L + 4, ROOF_COLS[0] === 0xf2f5fa ? 0xf2f5fa : 0x4b4f58, alongX);
+    const tx = alongX ? x0 : x0 + (w >> 1) - 1, tz = alongX ? z0 + (d >> 1) - 1 : z0; // tower at the front end
+    boxCells(b, tx, tz, 2, 2, L + 4, 6, stone, M_RES, false);
+    for (let k = 0; k < 4; k++) addCell(tx + (k < 3 ? 0 : 0), L + 10 + k, tz, b, k < 3 ? 0x4b4f58 : 0xd4af37, M_PLAIN, false);
+    b.doors.push(alongX ? [x0 - 0.7 - HALF, z0 + d / 2 - HALF] : [x0 + w / 2 - HALF, z0 - 0.7 - HALF]);
+    finishBuilding(b, w, d, 1.5); continue;
+  }
+  const dtC = TYPE === 'mountain' ? 52 : SIZE === 'mega' ? 80 : 66;
   const dt = clamp(1 - Math.hypot(lcx, lcz) / dtC, 0, 1);
   let kind;
-  if (dt < 0.4 && w * d >= 20 && rand() < 0.28) kind = 'store';
-  else if (dt > 0.42 && rand() < 0.55) kind = 'office';
+  if (lot.special === 'farmhouse') kind = 'res';
+  else if (SMALL) kind = w * d >= 9 && rand() < 0.22 ? 'store' : 'res';
+  else if (dt < 0.4 && w * d >= 20 && rand() < (SIZE === 'mega' ? 0.12 : 0.28)) kind = 'store';
+  else if (dt > (SIZE === 'mega' ? 0.2 : 0.42) && rand() < (SIZE === 'mega' ? 0.7 : 0.55)) kind = 'office';
   else kind = 'res';
   let h;
-  if (kind === 'store') h = rand() < 0.6 ? 1 : 2;
+  if (SMALL) h = kind === 'store' ? 1 : 1 + (rand() < 0.45 ? 1 : 0);
+  else if (kind === 'store') h = SIZE === 'mega' ? 2 + (rand() * 3 | 0) : rand() < 0.6 ? 1 : 2;
   else {
     h = Math.floor(2 + rand() * 4 + Math.pow(dt, 1.5) * (8 + rand() * 40));
     if (rand() < 0.06) h += 12;
     if (kind === 'office' && dt > 0.7 && rand() < 0.16 && w >= 4 && d >= 4) h = Math.floor(rr(52, 74));
+    if (SIZE === 'mega') {
+      h = Math.floor(h * SZ.hK + 6);
+      if (kind === 'office' && dt > 0.55 && rand() < 0.22 && w >= 5 && d >= 5) h = Math.floor(rr(100, 138));
+    }
   }
   h = Math.min(h, MAXH - L - 9);
   if (dome) { // stay well under the glass
     while (h > 1) {
       let ok = true;
-      for (const [cx, cz] of [[x0, z0], [x0 + w, z0], [x0, z0 + d], [x0 + w, z0 + d]]) if (domeRoom(dome, cx - HALF, L + h + 1.5, cz - HALF) > 0.86) ok = false;
+      for (const [cx, cz] of [[x0, z0], [x0 + w, z0], [x0, z0 + d], [x0 + w, z0 + d]]) if (domeRoom(dome, cx - HALF, L + h + (SMALL ? 3.5 : 1.5), cz - HALF) > 0.86) ok = false;
       if (ok) break; h--;
     }
   }
   if (h < 1) continue;
+  // village houses sit back from the lot edges, with a yard
+  if (SMALL && kind === 'res') { if (w >= 5) { x0++; w -= 2; } if (d >= 5) { z0++; d -= 2; } }
   const space = PLANET.domes;
   const color = space ? pickOne(PAL_SPACE) : kind === 'office' ? pickOne(PAL_GLASS) : kind === 'store' ? pickOne(PAL_SHOP) : pickOne(PAL_RES);
   const wallMesh = kind === 'office' ? M_GLASS : M_RES;
-  const shop = kind === 'store' || (h >= 3 && dt > 0.25 && rand() < (kind === 'office' ? 0.35 : 0.4));
-  const b = newBuilding({ kind, x0, z0, w, d, h, base: L, cx: lcx, cz: lcz, shop, dome, awnCol: pickOne(PAL_SHOP), sign: (rand() * SIGN_NAMES.length) | 0 });
+  const shop = kind === 'store' || (!SMALL && h >= 3 && dt > 0.25 && rand() < (kind === 'office' ? 0.35 : 0.4));
+  const b = newBuilding({ kind, x0, z0, w, d, h, base: L, cx: x0 + w / 2 - HALF, cz: z0 + d / 2 - HALF, shop, dome, awnCol: pickOne(PAL_SHOP), sign: (rand() * SIGN_NAMES.length) | 0 });
   const tier = (h > 9 && w >= 4 && d >= 4 && rand() < 0.6) ? Math.floor(h * rr(.55, .75)) : 999;
   const tier2 = (tier < 999 && h > 16 && w >= 6 && d >= 6 && rand() < 0.6) ? Math.floor(h * rr(.8, .9)) : 999;
+  // big towers are shells with a floor slab every third storey (keeps the cell count sane)
+  const hollow = kind !== 'store' && w >= 6 && d >= 6 && h > 6;
   const base = new THREE.Color(color);
   for (let k = 0; k < h; k++) {
     const ins = k >= tier2 ? 2 : k >= tier ? 1 : 0;
+    const slab = !hollow || k === 0 || k === h - 1 || k === tier - 1 || k === tier2 - 1 || k % 3 === 0;
     for (let x = x0 + ins; x < x0 + w - ins; x++) for (let z = z0 + ins; z < z0 + d - ins; z++) {
+      const rim = x === x0 + ins || x === x0 + w - 1 - ins || z === z0 + ins || z === z0 + d - 1 - ins;
+      if (!rim && !slab) continue;
       const edge = x === x0 || x === x0 + w - 1 || z === z0 || z === z0 + d - 1;
       const m = (k === 0 && shop && edge) ? M_SHOP : wallMesh;
       const kk = (k === 0 && !shop ? 0.78 : 1) * rr(0.93, 1.05);
@@ -316,13 +527,12 @@ for (const lot of planLots) {
       addCell(x, L + k, z, b, tmpC.getHex(), m, k === 0);
     }
   }
+  if (SMALL && !space) gableRoof(b, x0, z0, w, d, L + h, pickOne(ROOF_COLS));
   if (h > 15 && rand() < 0.45) { // antenna / spire
     const sx = x0 + (w >> 1), sz = z0 + (d >> 1), n = 3 + (rand() * (h > 45 ? 9 : 5) | 0);
     for (let k = 0; k < n; k++) addCell(sx, L + h + k, sz, b, 0x9aa3ad, M_PLAIN, false);
   }
-  b.total = b.alive = b.cells.length;
-  b.ground = w * d;
-  b.occ = kind === 'store' ? Math.round(b.total * rr(1.5, 3)) : Math.round(b.total * rr(0.35, 0.7));
+  finishBuilding(b, w, d, kind === 'store' ? rr(1.5, 3) : rr(0.35, 0.7));
   // doors: the middle of each street-facing side
   const sides = [lot.edgeX0, lot.edgeX1, lot.edgeZ0, lot.edgeZ1];
   for (let f = 0; f < 4; f++) {
@@ -367,6 +577,97 @@ for (const lot of planLots) {
         }
       }
     }
+  }
+}
+// airport: terminal, control tower and hangars along the apron
+if (AIRPORT) {
+  const L = AIRPORT.L;
+  const rect = (a0, a1, c0, c1) => {
+    const [xa, za] = apW(a0, c0), [xb, zb] = apW(a1, c1);
+    const x0 = Math.round(Math.min(xa, xb) + HALF), z0 = Math.round(Math.min(za, zb) + HALF);
+    return { x0, z0, w: Math.max(1, Math.round(Math.abs(xb - xa))), d: Math.max(1, Math.round(Math.abs(zb - za))) };
+  };
+  const mk = (kind, r, h) => newBuilding({ kind, x0: r.x0, z0: r.z0, w: r.w, d: r.d, h, base: L, cx: r.x0 + r.w / 2 - HALF, cz: r.z0 + r.d / 2 - HALF, weak: rr(0.8, 1.1) });
+  const t = rect(-26, 26, 26.5, 30.5), term = mk('terminal', t, 3);
+  boxCells(term, t.x0, t.z0, t.w, t.d, L, 3, 0xcfd8e0, M_GLASS, true);
+  boxCells(term, t.x0, t.z0, t.w, t.d, L + 3, 1, 0xe9ecef, M_PLAIN, false);
+  const [dx, dz] = apW(0, 31.2); term.doors.push([dx, dz]);
+  finishBuilding(term, t.w, t.d, 2.5);
+  const tw = rect(34, 37, 26, 29), cab = rect(33, 38, 25, 30), tower = mk('tower', tw, 16);
+  boxCells(tower, tw.x0, tw.z0, tw.w, tw.d, L, 13, 0xe6e6e6, M_PLAIN, true);
+  boxCells(tower, cab.x0, cab.z0, cab.w, cab.d, L + 13, 2, 0x5d7f9f, M_GLASS, false);
+  boxCells(tower, cab.x0, cab.z0, cab.w, cab.d, L + 15, 1, 0xd9dde0, M_PLAIN, false);
+  finishBuilding(tower, 3, 3, 1);
+  for (const a0 of [-54, -41]) {
+    const r = rect(a0, a0 + 11, 18.5, 26.5), hg = mk('hangar', r, 4);
+    boxCells(hg, r.x0, r.z0, r.w, r.d, L, 4, 0x9aa7b4, M_PLAIN, true);
+    gableRoof(hg, r.x0, r.z0, r.w, r.d, L + 4, FEST === 'christmas' ? 0xf2f5fa : 0x6d7a86, !AIRPORT.horiz);
+    finishBuilding(hg, r.w, r.d, 0.1);
+  }
+}
+// holiday centrepiece: a giant Christmas tree or jack-o'-lantern in the central park
+if (FEATURE) {
+  const { cx, cz, L } = FEATURE, big = !SMALL;
+  if (FEATURE.kind === 'tree') {
+    const R = big ? 5 : 3.6, H = big ? 22 : 15;
+    const b = newBuilding({ kind: 'xtree', x0: cx - 5, z0: cz - 5, w: 11, d: 11, h: H, base: L, cx: cx + 0.5 - HALF, cz: cz + 0.5 - HALF, weak: 1.2 });
+    for (let k = 0; k < 2; k++) addCell(cx, L + k, cz, b, 0x5a3a22, M_PLAIN, k === 0);
+    const ORN = [0xd62828, 0xffd23f, 0x3a86ff, 0xf4f4f4, 0xff7ab6];
+    for (let k = 2; k < H; k++) {
+      const r = R * (1 - (k - 2) / (H - 2)) + 0.4 + ((k % 3) === 2 ? 0.5 : 0);
+      for (let x = cx - 6; x <= cx + 6; x++) for (let z = cz - 6; z <= cz + 6; z++) {
+        const dd = Math.hypot(x - cx, z - cz);
+        if (dd > r || (k > 2 && dd < r - 1.4 && !(x === cx && z === cz))) continue;
+        const col = dd > r - 1 && rand() < 0.14 ? pickOne(ORN) : pickOne([0x1f6b35, 0x2a7d3f, 0x185c2c, 0x236f3a]);
+        addCell(x, L + k, z, b, col, M_PLAIN, false);
+      }
+    }
+    for (const [x, y, z] of [[0, 0, 0], [0, 1, 0], [-1, 1, 0], [1, 1, 0], [0, 2, 0]]) addCell(cx + x, L + H + y, cz + z, b, 0xffd700, M_PLAIN, false);
+    finishBuilding(b, 3, 3, 0); b.ground = 1;
+  } else {
+    const R = big ? 5.2 : 3.8, RY = R * 0.8, cy = L + RY;
+    const b = newBuilding({ kind: 'xpumpkin', x0: cx - 6, z0: cz - 6, w: 12, d: 12, h: Math.ceil(RY * 2), base: L, cx: cx + 0.5 - HALF, cz: cz + 0.5 - HALF, weak: 1.1 });
+    for (let y = L; y < L + RY * 2; y++) for (let x = cx - 6; x <= cx + 6; x++) for (let z = cz - 6; z <= cz + 6; z++) {
+      const ex = (x - cx) / R, ey = (y + 0.5 - cy) / RY, ez = (z - cz) / R, e = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      if (e > 1 || (e < 0.72 && y > L)) continue;
+      const u = ((x - cx) - (z - cz)) / Math.SQRT2 / R, v = (y + 0.5 - cy) / RY, f = ((x - cx) + (z - cz)) / Math.SQRT2 / R;
+      let col = pickOne([0xf77f00, 0xf48c06, 0xe85d04]);
+      if (f > 0.45) {
+        const eye = v > 0.08 && v < 0.5 && Math.abs(Math.abs(u) - 0.38) < 0.08 + (0.5 - v) * 0.3;
+        const mouth = v > -0.5 && v < -0.12 && Math.abs(u) < 0.58 && !(v > -0.25 && Math.round(u * 5) % 2 === 0);
+        if (eye || mouth) col = 0xffd23f;
+      }
+      addCell(x, y, z, b, col, M_PLAIN, y === L);
+    }
+    for (let k = 0; k < 2; k++) addCell(cx, Math.ceil(cy + RY) + k, cz, b, 0x3d6b22, M_PLAIN, false);
+    finishBuilding(b, 6, 6, 0);
+  }
+}
+// holiday light strings along roof edges (attachments, so they fall when their cell does)
+const A_LIGHT = 4;
+const LIGHT_COLS = FEST === 'christmas' ? [0xff2a2a, 0x2aff5a, 0xffd23f, 0x3a8bff, 0xffffff] : FEST === 'halloween' ? [0xff7a00, 0x9b30ff, 0x7cff3a, 0xff7a00] : [0xffd700, 0xffffff, 0x9ad0ff, 0xff4fd8];
+if (FEST !== 'none') {
+  const cand = [];
+  for (const b of buildings) {
+    if (b.kind === 'bridge' || b.kind === 'silo') continue;
+    const tree = b.kind === 'xtree';
+    for (const c of b.cells) {
+      const o = c * 7, x = cellList[o], y = cellList[o + 1], z = cellList[o + 2];
+      if (!tree && y + 1 < MAXH && occ[OI(x, y + 1, z)]) continue;
+      for (let f = 0; f < 4; f++) {
+        const [nx, nz] = FACES[f]; const ax = x + nx, az = z + nz;
+        if (ax < 0 || az < 0 || ax >= MAP || az >= MAP || occ[OI(ax, y, az)]) continue;
+        if (tree && rand() < 0.5) continue;
+        cand.push([tree ? 1 : 0, c, x + 0.5 - HALF + nx * 0.53, y + (tree ? 0.5 : 0.93), z + 0.5 - HALF + nz * 0.53, faceRot(f)]);
+      }
+    }
+  }
+  const MAXL = IS_TOUCH ? 2600 : 5200;
+  cand.sort((a, b) => b[0] - a[0] || rand() - 0.5);
+  const keep = Math.min(MAXL, cand.length), step = cand.length > keep ? cand.length / keep : 1;
+  for (let k = 0; k < cand.length && ATT.kind.length < 16000; k++) {
+    const q = cand[k]; if (!q[0] && rand() * step > 1) continue;
+    addAtt(A_LIGHT, q[1], q[2], q[3], q[4], q[5], pickOne(LIGHT_COLS), 0);
   }
 }
 // bridges: deck cells over the gap, anchored on the banks and on piers
@@ -466,9 +767,29 @@ const plainTex = canvasTex(32, 32, g => {
   for (let i = 0; i < 40; i++) { g.fillStyle = rand() < .5 ? 'rgba(0,0,0,.05)' : 'rgba(255,255,255,.06)'; g.fillRect(rand() * 32, rand() * 32, 2, 2); }
 });
 const roofTex = canvasTex(32, 32, g => { g.fillStyle = '#b9b9b9'; g.fillRect(0, 0, 32, 32); g.fillStyle = '#c9c9c9'; g.fillRect(2, 2, 28, 28); });
-const roofMat = new THREE.MeshLambertMaterial({ map: roofTex });
+const glowTex = [
+  canvasTex(64, 64, g => { g.fillStyle = '#000'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#fff'; for (const x of [7, 36]) g.fillRect(x + 1, 13, 19, 30); }),
+  canvasTex(64, 64, g => { g.fillStyle = '#000'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#ddd'; g.fillRect(3, 6, 27, 46); g.fillStyle = '#999'; g.fillRect(34, 6, 27, 46); }),
+  canvasTex(64, 64, g => { g.fillStyle = '#000'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#fff'; g.fillRect(6, 30, 52, 26); g.fillStyle = '#888'; g.fillRect(4, 16, 56, 12); }),
+];
+const windowMats = [];
+function glowWindows(mat, tex) {
+  mat.emissive = new THREE.Color(0xffd29a); mat.emissiveMap = tex; mat.emissiveIntensity = 0;
+  mat.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      #ifdef USE_INSTANCING_COLOR
+        float lum = dot(vColor, vec3(0.333));
+        float hsh = fract(sin(dot(vColor, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+        totalEmissiveRadiance *= smoothstep(0.06, 0.16, lum) * step(0.38, hsh) * (0.7 + 0.6 * fract(hsh * 7.13));
+      #endif`);
+  };
+  windowMats.push(mat);
+}
+const roofMat = new THREE.MeshLambertMaterial({ map: roofTex, color: FEST === 'christmas' && !PLANET.domes ? 0xffffff : 0xffffff });
+if (FEST === 'christmas' && !PLANET.domes) { roofMat.map = canvasTex(32, 32, g => { g.fillStyle = '#e9eef4'; g.fillRect(0, 0, 32, 32); g.fillStyle = '#f7f9fc'; g.fillRect(2, 2, 28, 28); }); }
 const cellMeshes = [wallTex, glassTex, shopTex, plainTex].map((tex, m) => {
   const wall = new THREE.MeshLambertMaterial({ map: tex });
+  if (m !== M_PLAIN) glowWindows(wall, glowTex[m]);
   const r = m === M_PLAIN ? new THREE.MeshLambertMaterial({ map: plainTex }) : roofMat;
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), [wall, wall, r, r, wall, wall], Math.max(1, meshCount[m]));
   mesh.count = meshCount[m];
@@ -497,6 +818,7 @@ const NA = ATT.kind.length;
 const attAlive = new Uint8Array(NA).fill(1), attPerson = new Int32Array(NA).fill(-1), attLocal = new Int32Array(NA), attMeshOf = new Array(NA);
 const attHead = new Int32Array(NC).fill(-1), attNext = new Int32Array(NA).fill(-1);
 const balconies = [];
+const LIGHTS = { mesh: null, ids: [] };
 {
   const geoBal = mergeGeometries([
     new THREE.BoxGeometry(1, 0.1, 0.6).translate(0, 0.05, 0),
@@ -516,6 +838,7 @@ const balconies = [];
   if (counts.k0) make('k0', geoBal, new THREE.MeshLambertMaterial({ color: 0xffffff }));
   if (counts.k1) make('k1', geoAwn, new THREE.MeshLambertMaterial({ map: awnTex }));
   if (counts.k2) make('k2', geoRail, new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  if (counts.k4) { make('k4', new THREE.BoxGeometry(0.17, 0.17, 0.17), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); meshes.k4.m.castShadow = meshes.k4.m.receiveShadow = false; LIGHTS.mesh = meshes.k4.m; }
   for (let s = 0; s < SIGN_NAMES.length; s++) {
     const k = 's' + s; if (!counts[k]) continue;
     const tex = canvasTex(256, 48, (g, w, h) => {
@@ -535,6 +858,7 @@ const balconies = [];
     if (ATT.kind[a] !== A_SIGN) M.m.setColorAt(attLocal[a], tmpC.setHex(ATT.col[a]));
     attNext[a] = attHead[c]; attHead[c] = a;
     if (ATT.kind[a] === A_BAL) balconies.push(a);
+    if (ATT.kind[a] === A_LIGHT) LIGHTS.ids.push(a);
   }
   for (const k in meshes) { const m = meshes[k].m; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); }
 }
@@ -543,8 +867,8 @@ const attDirty = new Set();
 // ---------------------------------------------------------------------------
 //  Props: trees (broadleaf, pine, palm) and solar panels
 // ---------------------------------------------------------------------------
-const propList = []; // x, z, scale, kind
-const K_TREE = 0, K_PINE = 1, K_PALM = 2, K_PANEL = 3;
+const propList = []; // x, z, scale, kind, [yaw]
+const K_TREE = 0, K_PINE = 1, K_PALM = 2, K_PANEL = 3, K_LAMP = 4, K_PUMPKIN = 5, K_SNOWMAN = 6, K_COW = 7, K_HAY = 8;
 const roadMask = new Uint8Array(MAP * MAP);
 for (const n of NODES) if (n.ok) for (let dz = -3; dz < 3; dz++) for (let dx = -3; dx < 3; dx++) { const gx = Math.floor(n.x + HALF) + dx, gz = Math.floor(n.z + HALF) + dz; if (gx >= 0 && gz >= 0 && gx < MAP && gz < MAP) roadMask[gz * MAP + gx] = 1; }
 for (const e of EDGES) {
@@ -568,22 +892,47 @@ for (const info of BLOCKINFO) {
         if (rand() < 0.4 && !occ[OI(Math.floor(x), Math.max(0, Math.round(terrainH(x - HALF, z - HALF))), Math.floor(z))]) propList.push([x - HALF, z - HALF, 0.8, TYPE === 'island' && rand() < 0.5 ? K_PALM : K_TREE]);
       }
     }
+  } else if (info.use === 'field' || info.use === 'farm') {
+    if (PLANET.domes) continue;
+    const cows = info.use === 'farm' || info.pasture, n = cows ? 3 + (rand() * 6 | 0) : info.crop === '#d9c26a' || info.crop === '#c9a456' ? 6 + (rand() * 8 | 0) : 0;
+    for (let t = 0; t < n; t++) {
+      const tx = ox + rr(1.5, BLOCK - 1.5), tz = info.use === 'farm' ? oz + rr(7.2, 11) : oz + rr(1.5, BLOCK - 1.5);
+      propList.push([tx - HALF, tz - HALF, cows ? rr(1.1, 1.3) : 1, cows ? K_COW : K_HAY, rand() * 6.28]);
+    }
   } else if (info.use === 'park') {
     const n = PLANET.domes ? 10 : 22;
     for (let t = 0; t < n; t++) {
       const tx = ox + rr(1.6, BLOCK - 1.6), tz = oz + rr(1.6, BLOCK - 1.6);
-      if (Math.hypot(tx - ox - BLOCK / 2, tz - oz - BLOCK / 2) < 3) continue;
+      if (Math.hypot(tx - ox - BLOCK / 2, tz - oz - BLOCK / 2) < (info.feature ? 6.8 : 3)) continue;
+      if (FEST === 'christmas' && !PLANET.domes && t % 5 === 0) { propList.push([tx - HALF, tz - HALF, rr(1, 1.3), K_SNOWMAN, rr(0, 6.28)]); continue; }
       propList.push([tx - HALF, tz - HALF, rr(0.8, 1.4), TYPE === 'island' && rand() < 0.4 ? K_PALM : rand() < 0.2 ? K_PINE : K_TREE]);
     }
   } else if (info.use === 'solar') {
     for (let z = oz + 1.5; z < oz + BLOCK - 1; z += 2.2) for (let x = ox + 1.5; x < ox + BLOCK - 1; x += 1.6) propList.push([x - HALF, z - HALF, 1, K_PANEL]);
   }
 }
+// street lamps along the sidewalks
+for (const e of EDGES) {
+  if (e.kind === 'none') continue;
+  const A = NODES[e.a];
+  for (let s = 4; s < e.len - 3; s += 7) {
+    if (e.kind === 'bridge' && s > e.g0 - 1 && s < e.g1 + 1) continue;
+    const side = ((s / 7) | 0) % 2 ? 1 : -1;
+    const x = e.horiz ? A.x + s : A.x + side * 2.7, z = e.horiz ? A.z + side * 2.7 : A.z + s;
+    if (rawAt(x, z) < LAND || (PLANET.domes && !domeAt(x, z, 0.95)) || (SMALL && Math.hypot(x, z) > 46)) continue;
+    const gy = Math.max(0, Math.round(terrainH(x, z)));
+    if (occ[OI(Math.floor(x + HALF), Math.min(MAXH - 1, gy), Math.floor(z + HALF))]) continue;
+    propList.push([x, z, 1, K_LAMP, e.horiz ? (side > 0 ? Math.PI : 0) : (side > 0 ? -Math.PI / 2 : Math.PI / 2)]);
+  }
+}
+// Halloween pumpkins by the front doors
+if (FEST === 'halloween') for (const b of buildings) for (const [dx, dz] of b.doors) if (rand() < 0.55) propList.push([dx + rr(-0.8, 0.8), dz + rr(-0.4, 0.4), rr(1, 1.5), K_PUMPKIN, rr(-0.5, 0.5) + Math.PI / 4]);
+if (FEST === 'christmas' && !PLANET.domes) for (const b of buildings) if (b.kind === 'res' && b.doors.length && rand() < 0.2) { const [dx, dz] = b.doors[0]; propList.push([dx + rr(-1.2, 1.2), dz + rr(-0.6, 0.6), 0.9, K_SNOWMAN, rr(0, 6.28)]); }
 if (!PLANET.domes) { // countryside: woods on dry land outside town
   for (let n = 0; n < 6000 && propList.length < 2600; n++) {
     const x = rr(-HALF + 1, HALF - 1), z = rr(-HALF + 1, HALF - 1);
     const gx = Math.floor(x + HALF), gz = Math.floor(z + HALF);
-    if (roadMask[gz * MAP + gx]) continue;
+    if (roadMask[gz * MAP + gx] || inAirport(x, z)) continue;
     const inTown = Math.abs(x) < CITY / 2 - 1 && Math.abs(z) < CITY / 2 - 1;
     if (inTown) { const bi = BLOCKINFO.find(b => gx >= b.ox && gx < b.ox + BLOCK && gz >= b.oz && gz < b.oz + BLOCK); if (!bi || bi.use !== 'empty') continue; }
     const h = terrainH(x, z);
@@ -597,26 +946,42 @@ const NPROP = propList.length;
 const prX = new Float32Array(NPROP), prZ = new Float32Array(NPROP), prY = new Float32Array(NPROP), prS = new Float32Array(NPROP), prK = new Uint8Array(NPROP), prL = new Int32Array(NPROP), prAlive = new Uint8Array(NPROP).fill(1);
 const PROP_MESH = [];
 {
-  const cnt = [0, 0, 0, 0];
+  const cnt = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (let i = 0; i < NPROP; i++) { const p = propList[i]; prX[i] = p[0]; prZ[i] = p[1]; prS[i] = p[2]; prK[i] = p[3]; prY[i] = terrainH(p[0], p[1]); prL[i] = cnt[prK[i]]++; }
   const defs = [
     [new THREE.CylinderGeometry(0.1, 0.14, 0.9, 5).translate(0, 0.45, 0), 0x6b4a2f, new THREE.IcosahedronGeometry(0.62, 0).translate(0, 1.35, 0), true],
     [new THREE.CylinderGeometry(0.09, 0.12, 0.6, 5).translate(0, 0.3, 0), 0x5a3e28, mergeGeometries([new THREE.ConeGeometry(0.6, 1.1, 6).translate(0, 1.0, 0), new THREE.ConeGeometry(0.45, 0.9, 6).translate(0, 1.6, 0)]), true],
     [new THREE.CylinderGeometry(0.07, 0.11, 1.9, 5).translate(0, 0.95, 0).applyMatrix4(new THREE.Matrix4().makeShear(0, 0, 0.12, 0, 0, 0)), 0x8a6a45, new THREE.ConeGeometry(0.85, 0.35, 7).translate(0, 1.95, 0), true],
     [new THREE.CylinderGeometry(0.05, 0.05, 0.6, 4).translate(0, 0.3, 0), 0x9a9a9a, new THREE.BoxGeometry(1.4, 0.05, 0.9).rotateX(-0.5).translate(0, 0.65, 0), false],
+    // street lamp: pole + arm, glowing head
+    [mergeGeometries([new THREE.CylinderGeometry(0.06, 0.08, 2.5, 5).translate(0, 1.25, 0), new THREE.BoxGeometry(0.08, 0.08, 0.75).translate(0, 2.45, 0.35)]), 0x3a3f46,
+      new THREE.BoxGeometry(0.28, 0.1, 0.36).translate(0, 2.38, 0.68), false, 0xfff2c8],
+    // pumpkin (glows at night) + stem
+    [new THREE.SphereGeometry(0.34, 8, 6).scale(1, 0.78, 1).translate(0, 0.27, 0), 0xf77f00, new THREE.CylinderGeometry(0.04, 0.05, 0.16, 4).translate(0, 0.58, 0), false, 0x3d6b22],
+    // snowman + hat
+    [mergeGeometries([new THREE.SphereGeometry(0.42, 8, 6).translate(0, 0.4, 0), new THREE.SphereGeometry(0.3, 8, 6).translate(0, 1.0, 0), new THREE.SphereGeometry(0.21, 8, 6).translate(0, 1.43, 0)]), 0xf4f7fb,
+      mergeGeometries([new THREE.CylinderGeometry(0.17, 0.17, 0.26, 8).translate(0, 1.72, 0), new THREE.CylinderGeometry(0.25, 0.25, 0.03, 8).translate(0, 1.6, 0), new THREE.ConeGeometry(0.05, 0.22, 5).rotateX(Math.PI / 2).translate(0, 1.43, 0.27)]), false, 0x1a1a1a],
+    // cow: body/head + legs, spots, muzzle
+    [mergeGeometries([new THREE.BoxGeometry(0.5, 0.42, 0.95).translate(0, 0.62, 0), new THREE.BoxGeometry(0.32, 0.3, 0.34).translate(0, 0.82, 0.58)]), 0xf3efe4,
+      mergeGeometries([...[[-0.17, 0.32], [0.17, 0.32], [-0.17, -0.32], [0.17, -0.32]].map(([x, z]) => new THREE.BoxGeometry(0.11, 0.42, 0.11).translate(x, 0.21, z)),
+        new THREE.BoxGeometry(0.52, 0.22, 0.3).translate(0, 0.66, -0.12), new THREE.BoxGeometry(0.2, 0.12, 0.1).translate(0, 0.74, 0.76)]), false, 0x26221f],
+    // hay bale
+    [new THREE.CylinderGeometry(0.42, 0.42, 0.85, 10).rotateZ(Math.PI / 2).translate(0, 0.42, 0), 0xd9b44a, new THREE.CylinderGeometry(0.43, 0.43, 0.06, 10).rotateZ(Math.PI / 2).translate(0, 0.42, 0), false, 0xb08a30],
   ];
-  defs.forEach(([g1, c1, g2, crownColored], k) => {
+  defs.forEach(([g1, c1, g2, crownColored, c2], k) => {
     const n = Math.max(1, cnt[k]);
     const a = new THREE.InstancedMesh(g1, new THREE.MeshLambertMaterial({ color: c1 }), n);
-    const b = new THREE.InstancedMesh(g2, new THREE.MeshLambertMaterial({ color: k === K_PANEL ? 0x1d2f5a : 0xffffff, flatShading: true }), n);
+    const b = new THREE.InstancedMesh(g2, new THREE.MeshLambertMaterial({ color: c2 !== undefined ? c2 : k === K_PANEL ? 0x1d2f5a : 0xffffff, flatShading: true }), n);
     a.count = b.count = cnt[k]; a.castShadow = b.castShadow = true; b.receiveShadow = k === K_PANEL;
     scene.add(a, b); PROP_MESH.push([a, b, crownColored]);
   });
   for (let i = 0; i < NPROP; i++) {
     const [a, b, cc] = PROP_MESH[prK[i]];
-    dummy.position.set(prX[i], prY[i] - 0.05, prZ[i]); dummy.rotation.set(0, prK[i] === K_PANEL ? 0 : rand() * 6, 0); dummy.scale.setScalar(prS[i]); dummy.updateMatrix();
+    const yaw = propList[i][4] !== undefined ? propList[i][4] : prK[i] === K_PANEL ? 0 : rand() * 6;
+    dummy.position.set(prX[i], prY[i] - 0.05, prZ[i]); dummy.rotation.set(0, yaw, 0); dummy.scale.setScalar(prS[i]); dummy.updateMatrix();
     a.setMatrixAt(prL[i], dummy.matrix); b.setMatrixAt(prL[i], dummy.matrix);
-    if (cc) b.setColorAt(prL[i], prK[i] === K_PINE ? tmpC.setHSL(rr(0.3, 0.38), rr(0.35, 0.5), rr(0.2, 0.28)) : prK[i] === K_PALM ? tmpC.setHSL(rr(0.22, 0.3), rr(0.5, 0.65), rr(0.32, 0.42)) : tmpC.setHSL(rr(0.24, 0.33), rr(0.4, 0.6), rr(0.28, 0.4)));
+    if (cc && FEST === 'christmas' && !PLANET.domes) b.setColorAt(prL[i], tmpC.setHSL(rr(0.3, 0.4), rr(0.1, 0.25), rr(0.78, 0.9)));
+    else if (cc) b.setColorAt(prL[i], prK[i] === K_PINE ? tmpC.setHSL(rr(0.3, 0.38), rr(0.35, 0.5), rr(0.2, 0.28)) : prK[i] === K_PALM ? tmpC.setHSL(rr(0.22, 0.3), rr(0.5, 0.65), rr(0.32, 0.42)) : tmpC.setHSL(rr(0.24, 0.33), rr(0.4, 0.6), rr(0.28, 0.4)));
   }
   for (const [a, b] of PROP_MESH) { a.computeBoundingSphere(); b.computeBoundingSphere(); if (b.instanceColor) b.instanceColor.needsUpdate = true; }
 }

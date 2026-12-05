@@ -33,6 +33,7 @@ function blockedXZ(x, z, ox, oz) {
   if (waterSurf(x, z) > th + 0.25) return true;
   if (ox !== undefined) { const step = Math.hypot(x - ox, z - oz) + 1e-4; if (Math.abs(th - terrainH(ox, oz)) / step > 2.2) return true; }
   if (PLANET.domes && !domeAt(x, z, 0.93)) return true;
+  if (AIRPORT && inAirport(x, z)) return true;
   return false;
 }
 function spawnPerson(x, z, st, dir) {
@@ -179,6 +180,16 @@ function stepWalker(i, x, z, sp, dt) {
   if (blockedXZ(nx, nz, x, z)) { pDir[i] += (rand() < .5 ? 1 : -1) * Math.PI / 2 + rr(-.4, .4); return null; }
   return [nx, nz];
 }
+// low gravity: people bound along in big floaty hops (huge ones when fleeing)
+const LOW_G = PLANET.g < 0.6;
+function lowGHop(i, fleeing) {
+  const moon = PLANET.g < 0.4;
+  const h0 = fleeing ? (moon ? 2.4 : 1.1) : i % 3 === 0 ? (moon ? 0.7 : 0.3) : 0;
+  if (!h0) return Math.abs(Math.sin(time * 6 + i)) * 0.12;
+  const T = 2 * Math.sqrt(2 * h0 / G), c = time / T + i * 0.37, n = Math.floor(c), ph = c - n;
+  const r = Math.sin(n * 12.9898 + i * 78.233) * 43758.5453, k = 0.55 + 0.9 * (r - Math.floor(r));
+  return 4 * h0 * k * ph * (1 - ph);
+}
 function updatePeople(dt) {
   pHead.fill(-1);
   let live = 0;
@@ -207,7 +218,7 @@ function updatePeople(dt) {
         if (n) { x = n[0]; z = n[1]; }
         pT[i] -= dt;
         if (pT[i] <= 0) { if (st === 2) pSt[i] = 1; pGoal[i] = -1; pDir[i] += rr(-1.2, 1.2); pT[i] = rr(2, 6); }
-        pY[i] = groundAt(x, z) + Math.abs(Math.sin(time * (st === 2 ? 17 : 9) + i)) * 0.09;
+        pY[i] = groundAt(x, z) + (LOW_G ? lowGHop(i, st === 2) : Math.abs(Math.sin(time * (st === 2 ? 17 : 9) + i)) * 0.09);
       } else if (st === 7) {
         const gx = Math.floor(x + HALF), gz = Math.floor(z + HALF), k = gz * MAP + gx;
         const dHere = gx >= 0 && gz >= 0 && gx < MAP && gz < MAP ? escDist[k] : 32767;
@@ -362,7 +373,7 @@ function updateEvac(dt) {
 }
 // initial pedestrians (called from main.js once every system is loaded)
 function spawnInitialPeople() {
-  const N = PLANET.domes ? 520 : 1150;
+  const N = Math.round((PLANET.domes ? 520 : 1150) * SZ.peds);
   for (let n = 0, tries = 0; n < N && tries < N * 20; tries++) {
     const x = rr(-CITY / 2, CITY / 2), z = rr(-CITY / 2, CITY / 2);
     if (blockedXZ(x, z)) continue;

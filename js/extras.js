@@ -1,0 +1,676 @@
+// CityBoy — extra destruction: the laser, giant pets, black hole, volcano, UFO, sinkhole,
+// and two ways to wreck shipping: rogue waves and icebergs.
+'use strict';
+
+// small synth helper for chirps, meows, woofs and boings
+function tone(f0, f1, dur, type = 'sine', vol = 0.15, delay = 0) {
+  if (!actx || !soundOn) return;
+  const t = actx.currentTime + delay, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.05);
+}
+// melt / burn whatever is at a point (laser, UFO death ray)
+function burnAt(x, y, z, r, heat = 1) {
+  const r2 = r * r;
+  for (let gy = Math.max(0, Math.floor(y - r)); gy <= Math.min(MAXH - 1, Math.floor(y + r)); gy++)
+    for (let gz = Math.max(0, Math.floor(z + HALF - r)); gz <= Math.min(MAP - 1, Math.floor(z + HALF + r)); gz++)
+      for (let gx = Math.max(0, Math.floor(x + HALF - r)); gx <= Math.min(MAP - 1, Math.floor(x + HALF + r)); gx++) {
+        const c = occ[OI(gx, gy, gz)] - 1; if (c < 0) continue;
+        const dx = gx + 0.5 - HALF - x, dy = gy + 0.5 - y, dz = gz + 0.5 - HALF - z;
+        if (dx * dx + dy * dy + dz * dz > r2 || rand() > heat) continue;
+        if (charred[c] < 2) charCell(c);
+        else breakCell(c, dx * 2 + rr(-1, 1), rr(1, 3), dz * 2 + rr(-1, 1), rand() < 0.35);
+      }
+  for (let n = 0; n < 2; n++) {
+    const pi = personNear3(x, y, z, r + 0.6); if (pi < 0) break;
+    removePerson(pi); smoke(pX[pi], pY[pi] + 0.4, pZ[pi], 0, 2, 0, 1, 0.3, 0.9, 0x333333, 0x777777, 1);
+  }
+  for (const c of cars) if (c.st !== 4 && Math.abs(c.x - x) < r + 1 && Math.abs(c.z - z) < r + 1 && Math.abs(c.y - y) < r + 1.5) { if (c.st === 0 || c.st === 3) wreckCar(c, 0, 2, 0); c.burn = Math.max(c.burn, 8); }
+  for (const b of boats) if (b.st !== 2 && Math.hypot(b.x - x, b.z - z) < b.len * 0.5 + r && Math.abs(b.y - y) < 4) { b.hp -= heat * 6; if (b.hp <= 0) sinkBoat(b); }
+  for (const t of tanks) if (!t.dead && Math.hypot(t.x - x, t.z - z) < r + 1.5) { t.hp -= heat * 5; if (t.hp <= 0) destroyTank(t); }
+  if (heli && heli.alive && heli.pos.distanceTo(tmpV.set(x, y, z)) < r + 2.5) heli.hp -= heat * 4;
+  propsNear(x, z, r + 0.8, i => knockProp(i, true));
+  hitDomes(x, y, z, r * 0.5, heat * 1.5);
+  for (const p of pets) if (Math.hypot(p.x - x, p.z - z) < 9) annoyPet(p, x, z);
+}
+
+// ---------------------------------------------------------------------------
+//  Laser: hold the button down and it melts through anything under the cursor
+// ---------------------------------------------------------------------------
+const laser = { minT: 0, acc: 0, fxT: 0, hit: new THREE.Vector3(), from: new THREE.Vector3(), osc: null, gain: null, on: false };
+const laserGroup = new THREE.Group();
+{
+  const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1, 10, 1, true).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1, 8).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: 0xfff0f0, toneMapped: false }));
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff6040, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  laserGroup.add(outer, core); laserGroup.userData.glow = glow;
+  laserGroup.visible = glow.visible = false; scene.add(laserGroup, glow);
+}
+function startLaser() { laser.minT = 0.45; }
+function laserSound(on) {
+  if (!actx) return;
+  if (on && !laser.osc) {
+    const o = actx.createOscillator(), o2 = actx.createOscillator(), g = actx.createGain(), f = actx.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.value = 92; o2.type = 'square'; o2.frequency.value = 185.5; f.type = 'lowpass'; f.frequency.value = 900;
+    g.gain.value = soundOn ? 0.07 : 0; o.connect(f); o2.connect(f); f.connect(g).connect(master); o.start(); o2.start();
+    laser.osc = [o, o2]; laser.gain = g;
+  } else if (!on && laser.osc) { for (const o of laser.osc) o.stop(); laser.osc = null; laser.gain = null; }
+}
+function updateLaser(dt) {
+  laser.minT -= dt;
+  const active = (mouseDown && tool === 'laser') || laser.minT > 0;
+  const glow = laserGroup.userData.glow;
+  if (!active) { if (laser.on) { laser.on = false; laserGroup.visible = glow.visible = false; laserSound(false); } return; }
+  if (!laser.on) { laser.on = true; laserSound(true); }
+  // aim: an aircraft under the cursor, else the first solid thing
+  const air = pickAircraft(lastPointer.x, lastPointer.y);
+  if (air) { laser.hit.copy(air.pos); air.hit(dt * 26); }
+  else pickAt(lastPointer.x, lastPointer.y, laser.hit);
+  // the beam comes down from orbit, off to one side so it reads as a slanted line
+  const rx = Math.sin(camAngle), rz = -Math.cos(camAngle);
+  laser.from.set(laser.hit.x + rx * 70 - Math.cos(camAngle) * 20, laser.hit.y + 170, laser.hit.z + rz * 70 - Math.sin(camAngle) * 20);
+  tmpV.subVectors(laser.hit, laser.from); const len = tmpV.length();
+  laserGroup.position.copy(laser.from); laserGroup.quaternion.setFromUnitVectors(UP, tmpV.normalize()); laserGroup.scale.set(1 + Math.sin(time * 60) * 0.15, len, 1 + Math.sin(time * 60) * 0.15);
+  laserGroup.visible = true; glow.visible = true; glow.position.copy(laser.hit); glow.scale.setScalar(0.8 + rand() * 0.5);
+  if (laser.gain) laser.gain.gain.value = soundOn ? 0.07 : 0;
+  laser.acc += dt;
+  const { x, y, z } = laser.hit;
+  while (laser.acc > 0.05) {
+    laser.acc -= 0.05;
+    burnAt(x, y, z, 1.7, 1);
+    if (rand() < 0.5) scorch(x, z, 1.1, 'rgba(25,8,4,0.35)');
+    if (rand() < 0.12 && y - terrainH(x, z) < 1.5) crater(x, z, 1.3, 0.25);
+    if (rand() < 0.05) addFire(x + rr(-1, 1), y, z + rr(-1, 1), rr(5, 10));
+  }
+  for (let n = 0; n < 3; n++) spawnFx(firePool, x, y + 0.2, z, rr(-6, 6), rr(2, 9), rr(-6, 6), rr(0.3, 0.7), 0.25, 0.05, 0xffffff, 0xff3a1a, 1, -G);
+  if (rand() < dt * 12) smoke(x, y + 0.5, z, rr(-.5, .5), rr(2, 4), rr(-.5, .5), rr(1.5, 3), 0.5, 1.8, 0x2a2a2a, 0x777777);
+  laser.fxT -= dt; if (laser.fxT <= 0) { laser.fxT = 0.12; flash(x, y, z, 2.2, 0xff4030); }
+  shake.amt = Math.max(shake.amt, 0.25);
+}
+
+// ---------------------------------------------------------------------------
+//  Giant pets: a kitten, a puppy or a bunny the size of a skyscraper
+// ---------------------------------------------------------------------------
+const pets = [];
+let petBlast = false; // explosions the pets cause themselves don't annoy them
+function petExplode(...a) { petBlast = true; explode(...a); petBlast = false; }
+const PET_MAX = 3;
+const PET_KINDS = ['kitten', 'puppy', 'bunny'];
+let petNext = 0;
+function makePet(kind) {
+  const g = new THREE.Group();
+  const C = kind === 'kitten' ? { fur: pickOne([0xf4a259, 0x9aa0a6, 0x3b3b3b]), belly: 0xfff4e6 } : kind === 'puppy' ? { fur: pickOne([0xd9a066, 0x8b5a2b, 0xf1e3c8]), belly: 0xfff4e6 } : { fur: pickOne([0xf7f3ee, 0xc8b8a6, 0x8a8a8a]), belly: 0xffffff };
+  const fur = lam(C.fur), belly = lam(C.belly), black = lam(0x141414), white = new THREE.MeshBasicMaterial({ color: 0xffffff }), pink = lam(0xff9eb5), blush = new THREE.MeshBasicMaterial({ color: 0xff9eb5, transparent: true, opacity: 0.75 });
+  const sph = (r, m, x, y, z, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); g.add(o); return o; };
+  const bunny = kind === 'bunny';
+  const body = sph(1, fur, 0, bunny ? 9 : 11, 0, bunny ? 7.5 : 6.2, bunny ? 7.5 : 6.2, bunny ? 8.5 : 10.5);
+  sph(1, belly, 0, bunny ? 7.5 : 9.5, 2.5, bunny ? 5.8 : 4.6, bunny ? 5 : 4.2, bunny ? 6.5 : 7.5);
+  const head = new THREE.Group(); head.position.set(0, bunny ? 17 : 18.5, bunny ? 6 : 9); g.add(head);
+  const hs = (r, m, x, y, z, sx = 1, sy = 1, sz = 1) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); head.add(o); return o; };
+  hs(1, fur, 0, 0, 0, 6.2, 5.6, 5.6);
+  if (kind === 'puppy') hs(1, belly, 0, -1.4, 4.6, 2.8, 2.2, 2.4);           // snout
+  for (const sx of [-1, 1]) {
+    hs(1.45, black, sx * 2.3, 0.8, 4.9);                                     // big eyes
+    hs(0.5, white, sx * 2.0, 1.4, 6.2);                                      // highlights
+    const b = hs(1, blush, sx * 3.9, -1.2, 4.3, 1.1, 0.6, 0.3);               // blush
+    b.rotation.y = sx * 0.6;
+    if (kind === 'kitten') { const ear = new THREE.Mesh(new THREE.ConeGeometry(2.1, 4.2, 4), fur); ear.position.set(sx * 3.4, 5.2, 0); ear.rotation.z = -sx * 0.35; head.add(ear); const inner = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.6, 4), pink); inner.position.set(sx * 3.3, 4.9, 0.6); inner.rotation.z = -sx * 0.35; head.add(inner); }
+    if (kind === 'puppy') { const ear = hs(1, lam(new THREE.Color(C.fur).multiplyScalar(0.7).getHex()), sx * 5.4, -0.5, 0, 1.2, 3.6, 2.2); ear.rotation.z = sx * 0.3; }
+    if (bunny) { const ear = hs(1, fur, sx * 2.1, 7.5, -0.5, 1.4, 5.2, 0.9); ear.rotation.z = -sx * 0.15; const inner = hs(1, pink, sx * 2.1, 7.5, 0.25, 0.8, 4.2, 0.4); inner.rotation.z = -sx * 0.15; }
+    if (kind === 'kitten') for (const k of [-1, 1]) { const wh = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.12), black); wh.position.set(sx * 4.6, -1.0 + k * 0.5, 4.6); wh.rotation.z = k * sx * 0.15; head.add(wh); }
+  }
+  hs(0.65, kind === 'puppy' ? black : pink, 0, kind === 'puppy' ? -0.6 : -0.9, kind === 'puppy' ? 6.9 : 5.5);   // nose
+  // legs (pivot at the hip)
+  const legs = [];
+  for (const [x, z] of [[-3.4, 5.5], [3.4, 5.5], [-3.4, -5.5], [3.4, -5.5]]) {
+    const hip = new THREE.Group(); hip.position.set(x, bunny ? 6 : 8.5, z * (bunny ? 0.8 : 1)); g.add(hip);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.9, bunny ? 6 : 8.5, 10), fur); leg.position.y = -(bunny ? 3 : 4.25); hip.add(leg);
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(2.1, 12, 8), belly); paw.scale.set(1, 0.6, 1.25); paw.position.set(0, -(bunny ? 6 : 8.4), 0.6); hip.add(paw);
+    legs.push(hip);
+  }
+  // tail
+  const tail = new THREE.Group(); tail.position.set(0, bunny ? 9 : 13, bunny ? -8 : -10); g.add(tail);
+  if (bunny) { const puff = new THREE.Mesh(new THREE.SphereGeometry(2.4, 12, 8), belly); tail.add(puff); }
+  else for (let k = 0; k < 6; k++) { const s = new THREE.Mesh(new THREE.SphereGeometry(kind === 'kitten' ? 1.3 : 1.5, 10, 8), fur); s.position.set(0, k * (kind === 'kitten' ? 1.6 : 0.9), -k * (kind === 'kitten' ? 0.6 : 1.1)); tail.add(s); }
+  shadowAll(g);
+  return { g, legs, head, tail, body };
+}
+function spawnPet(x, z) {
+  if (pets.length >= PET_MAX) { const o = pets.shift(); scene.remove(o.m.g); }
+  const kind = PET_KINDS[petNext++ % PET_KINDS.length];
+  const m = makePet(kind); scene.add(m.g);
+  const p = { m, kind, x, z, y: 140, vy: -20, yaw: rand() * 6.28, state: 'drop', tx: x, tz: z, phase: 0, t: 0, act: 0, actT: 3, hopV: 0, sweepT: 0, stepped: [0, 0, 0, 0], annoyed: 0, idleT: 0 };
+  pets.push(p);
+  toast(kind === 'kitten' ? '🐱 A GIANT KITTEN APPEARS!' : kind === 'puppy' ? '🐶 A GIANT PUPPY APPEARS!' : '🐰 A GIANT BUNNY APPEARS!', 'pet', 1);
+  fleeFrom(x, z, 80); carsPanic(x, z, 80);
+}
+function steerPet(x, z) {
+  let best = null, bd = 1e9;
+  for (const p of pets) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = p; } }
+  if (!best || (bd > 38 && pets.length < PET_MAX)) { spawnPet(x, z); return; }
+  best.tx = x; best.tz = z; if (best.state === 'idle') best.state = 'walk';
+  petVoice(best);
+}
+function annoyPet(p, x, z) {
+  if (p.annoyed > 0) return;
+  p.annoyed = 4; p.tx = x; p.tz = z; if (p.state !== 'drop') p.state = 'walk';
+  toast(p.kind === 'kitten' ? '😾 HISSSS!' : p.kind === 'puppy' ? '🐶 GRRR… WOOF!' : '🐰 *angry thump*', 'petangry', 2);
+  petVoice(p);
+}
+function petVoice(p) {
+  if (p.kind === 'kitten') { tone(700, 1100, 0.25, 'triangle', 0.18); tone(1100, 520, 0.45, 'triangle', 0.16, 0.24); }
+  else if (p.kind === 'puppy') { tone(240, 160, 0.12, 'square', 0.16); tone(260, 150, 0.14, 'square', 0.16, 0.2); }
+  else tone(300, 900, 0.3, 'sine', 0.16);
+}
+// break whatever the pet's body occupies (an ellipsoid around body + head)
+function petSweep(p) {
+  const cy = Math.cos(p.yaw), sy = Math.sin(p.yaw);
+  const R = 13, base = p.y;
+  for (let gz = Math.max(0, Math.floor(p.z + HALF - R)); gz <= Math.min(MAP - 1, Math.floor(p.z + HALF + R)); gz++)
+    for (let gx = Math.max(0, Math.floor(p.x + HALF - R)); gx <= Math.min(MAP - 1, Math.floor(p.x + HALF + R)); gx++) {
+      const wx = gx + 0.5 - HALF - p.x, wz = gz + 0.5 - HALF - p.z;
+      const lz = wx * sy + wz * cy, lx = wx * cy - wz * sy;   // local: z forward
+      if (Math.abs(lx) > 8 || lz < -13 || lz > 15) continue;
+      for (let gy = Math.max(0, Math.floor(base + 3)); gy < Math.min(MAXH, base + 26); gy++) {
+        const c = occ[OI(gx, gy, gz)] - 1; if (c < 0) continue;
+        const ly = gy + 0.5 - base;
+        const eb = (lx / 6.6) ** 2 + ((ly - 11) / 6.8) ** 2 + (lz / 10.8) ** 2, eh = (lx / 6.4) ** 2 + ((ly - 18.5) / 6) ** 2 + ((lz - 9) / 6) ** 2;
+        if (eb > 1 && eh > 1) continue;
+        breakCell(c, wx * 0.6 + sy * 5, rr(0, 3), wz * 0.6 + cy * 5, rand() < 0.5);
+      }
+    }
+}
+function petStomp(p, fx, fz, big = 1) {
+  const gy = groundAt(fx, fz);
+  carve(fx, gy + 1.2, fz, 2.6 * big, false);
+  crater(fx, fz, 2.2 * big, 0.35 * big);
+  for (let n = 0; n < 4; n++) { const pi = personNear(fx, fz, 2.8 * big); if (pi < 0) break; killPerson(pi, rr(-3, 3), 2, rr(-3, 3)); }
+  for (const c of cars) if (c.st !== 4 && Math.hypot(c.x - fx, c.z - fz) < 3 * big) { if (c.st === 0) wreckCar(c, 0, 0, 0); c.st = 2; c.sy = 0.4; }
+  propsNear(fx, fz, 2.8 * big, i => knockProp(i));
+  for (let n = 0; n < 6; n++) smoke(fx + rr(-2, 2), gy + 0.4, fz + rr(-2, 2), rr(-4, 4), rr(0.5, 2), rr(-4, 4), rr(1, 2), 1, 2.4, DUST[0], DUST[1], 0.5);
+  shake.amt = Math.min(3, shake.amt + 0.45 * big); boom(0.6 * big);
+}
+function updatePets(dt) {
+  for (const p of pets) {
+    const m = p.m;
+    p.t += dt; p.annoyed = Math.max(0, p.annoyed - dt);
+    const gy = groundAt(p.x, p.z);
+    if (p.state === 'drop') {
+      p.vy -= G * dt; p.y += p.vy * dt;
+      if (p.y <= gy) {
+        p.y = gy; p.state = 'idle'; p.idleT = 1.2;
+        petExplode(p.x, gy + 2, p.z, 7, 20, { noScorch: true }); petSweep(p); shockRing(p.x, gy + 0.5, p.z, 30);
+        petVoice(p);
+      }
+    } else {
+      const dx = p.tx - p.x, dz = p.tz - p.z, dist = Math.hypot(dx, dz);
+      if (p.state === 'walk') {
+        const want = Math.atan2(dx, dz);
+        p.yaw += angDiff(want, p.yaw) * Math.min(1, dt * 1.6);
+        const sp = (p.annoyed > 0 ? 1.6 : 1) * (p.kind === 'puppy' ? 7 : p.kind === 'kitten' ? 6 : 0);
+        if (p.kind === 'bunny') { // hop, hop
+          if (p.hopV === 0 && p.y <= gy + 0.05) { p.hopV = 16; tone(260, 620, 0.25, 'sine', 0.12); }
+          if (p.hopV !== 0) { p.x += Math.sin(p.yaw) * 9 * dt; p.z += Math.cos(p.yaw) * 9 * dt; }
+        } else { p.x += Math.sin(p.yaw) * sp * dt; p.z += Math.cos(p.yaw) * sp * dt; p.phase += dt * sp * 0.55; }
+        if (dist < 4) { p.state = 'act'; p.act = 0; p.actT = rr(2.5, 4); }
+      } else if (p.state === 'act') {
+        p.actT -= dt; p.act += dt;
+        // kitten: swat with a paw · puppy: dig and bark · bunny: big stomping hops in place
+        if (p.kind === 'kitten' && p.act > 0.7) {
+          p.act = 0;
+          const side = rand() < 0.5 ? -1 : 1;
+          const fx = p.x + Math.sin(p.yaw) * 11 + Math.cos(p.yaw) * side * 3, fz = p.z + Math.cos(p.yaw) * 11 - Math.sin(p.yaw) * side * 3;
+          petExplode(fx, groundAt(fx, fz) + rr(4, 12), fz, 4.6, 19, { noScorch: true, noCrater: true });
+          m.legs[side < 0 ? 0 : 1].rotation.x = -1.2;
+          if (rand() < 0.3) toast('🐱 *swat*', 'swat', 2);
+        } else if (p.kind === 'puppy' && p.act > 0.35) {
+          p.act = 0;
+          const fx = p.x + Math.sin(p.yaw) * 10, fz = p.z + Math.cos(p.yaw) * 10;
+          carve(fx, groundAt(fx, fz) + 1, fz, 3.2, false); crater(fx, fz, 3, 0.8);
+          for (let n = 0; n < 8; n++) dirt(fx, groundAt(fx, fz) + 1, fz, -Math.sin(p.yaw) * rr(4, 10) + rr(-3, 3), rr(5, 10), -Math.cos(p.yaw) * rr(4, 10) + rr(-3, 3), 1.4, 0.7);
+          if (rand() < 0.25) { toast('🐶 WOOF!', 'woof', 2); petVoice(p); shockRing(p.x, gy + 8, p.z, 22, 3); fleeFrom(p.x, p.z, 60); }
+        } else if (p.kind === 'bunny' && p.hopV === 0 && p.y <= gy + 0.05) { p.hopV = 22; }
+        if (p.actT <= 0) { p.state = 'idle'; p.idleT = rr(1, 2.5); }
+      } else if (p.state === 'idle') {
+        p.idleT -= dt;
+        if (p.idleT <= 0) { // find something tall to play with
+          let best = null, bs = -1;
+          for (let n = 0; n < 14; n++) { const b = pickOne(buildings); if (!b || b.alive < 8 || b.kind === 'bridge') continue; const d = Math.hypot(b.cx - p.x, b.cz - p.z); const sc = b.top - d * 0.3 + rand() * 8; if (sc > bs && d < 70) { bs = sc; best = b; } }
+          if (best) { p.tx = best.cx - Math.sin(Math.atan2(best.cx - p.x, best.cz - p.z)) * 8; p.tz = best.cz - Math.cos(Math.atan2(best.cx - p.x, best.cz - p.z)) * 8; }
+          else { p.tx = rr(-HALF + 15, HALF - 15); p.tz = rr(-HALF + 15, HALF - 15); }
+          p.state = 'walk';
+        }
+      }
+      p.x = clamp(p.x, -HALF + 6, HALF - 6); p.z = clamp(p.z, -HALF + 6, HALF - 6);
+      // bunny hop physics
+      if (p.hopV !== 0) {
+        p.y += p.hopV * dt; p.hopV -= G * 1.1 * dt;
+        const g2 = groundAt(p.x, p.z);
+        if (p.y <= g2 && p.hopV < 0) { p.y = g2; const big = p.state === 'act' ? 1.6 : 1; p.hopV = 0; petStomp(p, p.x, p.z, big * 1.5); petSweep(p); if (big > 1) petExplode(p.x, g2 + 1, p.z, 6, 16, { noScorch: true }); }
+      } else p.y += (gy - p.y) * Math.min(1, dt * 6);
+      // footsteps: each paw lands twice per gait cycle
+      if (p.kind !== 'bunny' && p.state === 'walk') {
+        for (let k = 0; k < 4; k++) {
+          const ph = Math.sin(p.phase * 2 + (k === 0 || k === 3 ? 0 : Math.PI));
+          m.legs[k].rotation.x = ph * 0.45;
+          const down = ph < -0.95;
+          if (down && !p.stepped[k]) {
+            const lx = k % 2 ? 3.4 : -3.4, lz = k < 2 ? 6.6 : -4.6;
+            petStomp(p, p.x + Math.cos(p.yaw) * lx + Math.sin(p.yaw) * lz, p.z - Math.sin(p.yaw) * lx + Math.cos(p.yaw) * lz);
+          }
+          p.stepped[k] = down;
+        }
+      } else for (const l of m.legs) l.rotation.x *= 1 - Math.min(1, dt * 4);
+      p.sweepT -= dt;
+      if (p.sweepT <= 0) { p.sweepT = 0.12; petSweep(p); if (rand() < 0.1) { fleeFrom(p.x, p.z, 50); carsPanic(p.x, p.z, 50); } }
+    }
+    m.g.position.set(p.x, p.y, p.z); m.g.rotation.y = p.yaw;
+    m.head.rotation.z = Math.sin(p.t * 1.3) * 0.12; m.head.rotation.x = p.kind === 'puppy' && p.state === 'act' ? 0.4 : 0;
+    m.tail.rotation.y = Math.sin(p.t * (p.kind === 'puppy' ? 14 : 2.5)) * (p.kind === 'puppy' ? 0.7 : 0.4);
+    if (p.kind === 'kitten') m.tail.rotation.x = -0.4 + Math.sin(p.t * 1.7) * 0.2;
+    if (p.annoyed > 0) m.body.scale.y = 6.2 * (1 + Math.sin(p.t * 20) * 0.03);
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Black hole: pulls in debris, people, cars and buildings, then evaporates in a flash
+// ---------------------------------------------------------------------------
+const holes = [];
+function spawnBlackHole(x, z) {
+  if (holes.length >= 2) return toast('Two black holes is plenty', 'bh2', 1);
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.25, 3.2, 48), new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  ring.rotation.x = -Math.PI / 2 + 0.35;
+  const halo = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.25, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, toneMapped: false }));
+  g.add(core, ring, halo); scene.add(g);
+  holes.push({ g, ring, halo, x, y: groundAt(x, z) + 14, z, t: 0, dur: 15, acc: 0 });
+  toast('🕳️ BLACK HOLE!', 'bh', 1); whoosh();
+}
+function updateHoles(dt) {
+  for (let k = holes.length - 1; k >= 0; k--) {
+    const H = holes[k];
+    H.t += dt;
+    const grow = Math.min(1, H.t / 6), R = 10 + grow * 34, rh = 1.2 + grow * 2.6;
+    H.g.position.set(H.x, H.y, H.z); H.g.scale.setScalar(rh);
+    H.ring.rotation.z += dt * 3; H.halo.lookAt(camera.position);
+    if (H.t >= H.dur) { // evaporate
+      holes.splice(k, 1); scene.remove(H.g);
+      explode(H.x, H.y, H.z, 7, 30, { fire: true }); shockRing(H.x, H.y, H.z, 50, 3); flash(H.x, H.y, H.z, 6, 0xffffff);
+      toast('🕳️ The black hole evaporated', 'bhend', 1); continue;
+    }
+    // accretion swirl
+    for (let n = 0; n < 4; n++) { const a = rand() * 6.28, r = rh * rr(1.4, 3); spawnFx(firePool, H.x + Math.cos(a) * r, H.y + rr(-0.4, 0.4), H.z + Math.sin(a) * r, -Math.sin(a) * 14 - Math.cos(a) * 3, 0, Math.cos(a) * 14 - Math.sin(a) * 3, 0.35, 0.4, 0.1, 0xffe0a0, 0xff5a10, 0.5, 0); }
+    H.acc += dt;
+    if (H.acc < 0.08) continue;
+    const tick = H.acc; H.acc = 0;
+    // buildings: tear cells loose toward the hole
+    for (const b of buildings) {
+      if (b.alive <= 0 || Math.abs(b.cx - H.x) > R + b.w || Math.abs(b.cz - H.z) > R + b.d) continue;
+      for (let n = 0; n < 8; n++) {
+        const c = b.cells[(rand() * b.cells.length) | 0]; if (!alive[c]) continue;
+        const dx = H.x - cwx(c), dy = H.y - cwy(c), dz = H.z - cwz(c), d = Math.hypot(dx, dy, dz);
+        if (d > R || rand() > (1 - d / R) * 1.4) continue;
+        const sp = 14 * (1 - d / R) + 4;
+        breakCell(c, dx / d * sp, dy / d * sp, dz / d * sp, true);
+      }
+    }
+    // debris spirals in and vanishes
+    const R2 = R * R;
+    for (let i = 0; i < D_MAX; i++) {
+      if (!dState[i]) continue;
+      const dx = H.x - dPX[i], dy = H.y - dPY[i], dz = H.z - dPZ[i], d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > R2) continue;
+      const d = Math.sqrt(d2);
+      if (d < rh * 1.1) { if (dState[i] === 2) unrest(i); dState[i] = 0; debrisMesh.setMatrixAt(i, ZERO_M); continue; }
+      if (dState[i] === 2) wake(i);
+      const a = 900 / (d2 + 30) * tick;
+      dVX[i] += dx / d * a - dz / d * a * 0.5; dVY[i] += dy / d * a + G * tick * 0.9; dVZ[i] += dz / d * a + dx / d * a * 0.5;
+    }
+    for (let i = 0; i < P_MAX; i++) {
+      const s = pSt[i]; if (!s) continue;
+      const dx = H.x - pX[i], dy = H.y - pY[i], dz = H.z - pZ[i], d = Math.hypot(dx, dy, dz);
+      if (d > R) continue;
+      if (d < rh * 1.3) { removePerson(i); continue; }
+      if (s !== 3 && rand() < (1 - d / R) * 0.6) launchPerson(i, dx / d * 8, dy / d * 8 + 4, dz / d * 8);
+      else if (s === 3) { pVX[i] += dx / d * 30 * tick; pVY[i] += dy / d * 30 * tick + G * tick; pVZ[i] += dz / d * 30 * tick; }
+    }
+    for (const c of cars) {
+      if (c.st === 4) continue;
+      const dx = H.x - c.x, dy = H.y - c.y, dz = H.z - c.z, d = Math.hypot(dx, dy, dz);
+      if (d > R) continue;
+      if (d < rh * 1.5) { removeCar(c); stats.cars++; continue; }
+      if (c.st !== 1) wreckCar(c, dx / d * 6, 6, dz / d * 6);
+      else { c.vx += dx / d * 25 * tick; c.vy += dy / d * 25 * tick + G * tick; c.vz += dz / d * 25 * tick; }
+    }
+    propsNear(H.x, H.z, R * 0.7, i => { if (rand() < 0.3) knockProp(i); });
+    for (const b of boats) if (b.st !== 2 && Math.hypot(b.x - H.x, b.z - H.z) < R * 0.6) sinkBoat(b);
+    hitAircraft(H.x, H.y, H.z, R * 0.5, 3);
+    shake.amt = Math.max(shake.amt, 0.8);
+    if (rand() < 0.3) boom(0.3);
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Volcano: the ground swells into a cone, then lava bombs and lava flows
+// ---------------------------------------------------------------------------
+const volcanos = [], lavaBlobs = [];
+const lavaGeo = new THREE.IcosahedronGeometry(0.7, 0), lavaMat = new THREE.MeshBasicMaterial({ color: 0xff5a10, toneMapped: false });
+function spawnVolcano(x, z) {
+  if (volcanos.length >= 2) return toast('Two volcanoes at once is enough', 'vol2', 1);
+  volcanos.push({ x, z, t: 0, R: 17, H: 15, grown: 0, bombT: 0, flowT: 0, dur: 28 });
+  toast('🌋 THE GROUND IS RISING…', 'vol', 1); fleeFrom(x, z, 90); carsPanic(x, z, 90);
+}
+function updateVolcanos(dt) {
+  for (let k = volcanos.length - 1; k >= 0; k--) {
+    const V = volcanos[k];
+    V.t += dt;
+    if (V.t < 4) { // swell
+      const step = Math.min(1, V.t / 4) - V.grown; V.grown += step;
+      const { R, H } = V;
+      for (let iz = Math.max(1, Math.floor(V.z + HALF - R)); iz <= Math.min(MAP - 1, Math.ceil(V.z + HALF + R)); iz++)
+        for (let ix = Math.max(1, Math.floor(V.x + HALF - R)); ix <= Math.min(MAP - 1, Math.ceil(V.x + HALF + R)); ix++) {
+          const d = Math.hypot(ix - HALF - V.x, iz - HALF - V.z) / R; if (d >= 1) continue;
+          const prof = d < 0.18 ? 0.72 + d : Math.pow(1 - d, 1.4) * 1.1;
+          hv[iz * HV + ix] += H * prof * step;
+        }
+      groundGeoDirty = true;
+      shake.amt = Math.max(shake.amt, 1.2);
+      if (rumbleGain && soundOn) rumbleGain.gain.value = 1;
+      // buildings on the slope break as the ground heaves
+      for (let n = 0; n < 60; n++) {
+        const a = rand() * 6.28, r = rand() * R, cx = V.x + Math.cos(a) * r, cz = V.z + Math.sin(a) * r, gy = terrainH(cx, cz);
+        for (let y = Math.max(0, Math.floor(gy - 4)); y <= gy + 1; y++) { const c = cellAt(cx, y, cz); if (c >= 0) breakCell(c, Math.cos(a) * 3, rr(3, 7), Math.sin(a) * 3); }
+      }
+      propsNear(V.x, V.z, R, i => { if (rand() < 0.1) knockProp(i); });
+      if (V.t + dt >= 4) { // paint the rock
+        gctx.save(); const gr = gctx.createRadialGradient(gpt(V.x), gpt(V.z), 0, gpt(V.x), gpt(V.z), R * PX);
+        gr.addColorStop(0, '#1a0e0a'); gr.addColorStop(0.2, '#3a2a24'); gr.addColorStop(0.75, 'rgba(70,55,48,0.85)'); gr.addColorStop(1, 'rgba(70,55,48,0)');
+        gctx.fillStyle = gr; gctx.beginPath(); gctx.arc(gpt(V.x), gpt(V.z), R * PX, 0, 7); gctx.fill(); gctx.restore(); groundDirty = true;
+        toast('🌋 ERUPTION!', 'erupt', 1); boom(4); shockRing(V.x, terrainH(V.x, V.z), V.z, 40, 3);
+        for (const b of buildings) if (b.alive > 0 && Math.hypot(b.cx - V.x, b.cz - V.z) < R * 0.8) dirtyB.add(b);
+      }
+      continue;
+    }
+    const topY = terrainH(V.x, V.z) + 1;
+    if (V.t > V.dur) { volcanos.splice(k, 1); if (rumbleGain && !quake.on && !tsu.on) rumbleGain.gain.value = 0; continue; }
+    if (rumbleGain && soundOn) rumbleGain.gain.value = 0.6;
+    // ash plume
+    for (let n = 0; n < 3; n++) smoke(V.x + rr(-1.5, 1.5), topY + 2, V.z + rr(-1.5, 1.5), rr(-1.5, 1.5), rr(8, 14), rr(-1.5, 1.5), rr(5, 8), 2.5, rr(7, 11), 0x2a2522, 0x6a625c, 3);
+    for (let n = 0; n < 4; n++) fire(V.x + rr(-1.5, 1.5), topY, V.z + rr(-1.5, 1.5), rr(-3, 3), rr(8, 16), rr(-3, 3), rr(0.5, 1), 1, 2.2);
+    V.bombT -= dt;
+    if (V.bombT <= 0) {
+      V.bombT = rr(0.25, 0.7);
+      const a = rand() * 6.28, sp = rr(6, 20);
+      const p = addProjectile('lava', new THREE.Mesh(lavaGeo, lavaMat), V.x, topY + 1, V.z, Math.cos(a) * sp, rr(24, 40), Math.sin(a) * sp, G);
+      p.mesh.scale.setScalar(rr(0.8, 1.8));
+    }
+    V.flowT -= dt;
+    if (V.flowT <= 0 && lavaBlobs.length < 60) {
+      V.flowT = rr(0.25, 0.6);
+      const a = rand() * 6.28;
+      lavaBlobs.push({ x: V.x + Math.cos(a) * 2.5, z: V.z + Math.sin(a) * 2.5, vx: Math.cos(a) * 2, vz: Math.sin(a) * 2, life: rr(10, 16), acc: 0 });
+    }
+    shake.amt = Math.max(shake.amt, 0.6);
+  }
+  // lava flows run downhill, burning everything in their path
+  for (let k = lavaBlobs.length - 1; k >= 0; k--) {
+    const L = lavaBlobs[k];
+    L.life -= dt;
+    const e = 1.2, gx = terrainH(L.x + e, L.z) - terrainH(L.x - e, L.z), gz = terrainH(L.x, L.z + e) - terrainH(L.x, L.z - e);
+    L.vx += (-gx * 6 - L.vx) * Math.min(1, dt * 1.5); L.vz += (-gz * 6 - L.vz) * Math.min(1, dt * 1.5);
+    const sp = Math.hypot(L.vx, L.vz); if (sp > 5) { L.vx *= 5 / sp; L.vz *= 5 / sp; }
+    if (sp < 0.6) { L.vx += rr(-1, 1); L.vz += rr(-1, 1); }
+    L.x += L.vx * dt; L.z += L.vz * dt;
+    const y = groundAt(L.x, L.z);
+    if (L.life <= 0 || Math.abs(L.x) > HALF - 1 || Math.abs(L.z) > HALF - 1) { lavaBlobs.splice(k, 1); continue; }
+    if (HAS_WATER && waterSurf(L.x, L.z) > y + 0.2) { for (let n = 0; n < 6; n++) smoke(L.x, waterSurf(L.x, L.z) + 0.3, L.z, rr(-1, 1), rr(3, 6), rr(-1, 1), rr(1.5, 3), 1, 2.6, 0xf0f0f0, 0xdddddd, 2); lavaBlobs.splice(k, 1); continue; }
+    if (rand() < dt * 14) spawnFx(firePool, L.x + rr(-.6, .6), y + 0.3, L.z + rr(-.6, .6), rr(-.3, .3), rr(0.5, 1.5), rr(-.3, .3), rr(0.5, 1), 0.9, 0.5, 0xffd080, 0xff3a00, 2, 0);
+    L.acc += dt;
+    if (L.acc > 0.15) {
+      L.acc = 0;
+      gctx.fillStyle = rand() < 0.5 ? '#2a120a' : '#5a1a08'; gctx.beginPath(); gctx.arc(gpt(L.x), gpt(L.z), 1.3 * PX, 0, 7); gctx.fill(); groundDirty = true;
+      for (let yy = Math.floor(y); yy < y + 2.5; yy++) { const c = cellAt(L.x, yy, L.z); if (c >= 0) { if (charred[c] < 2) charCell(c); else breakCell(c, L.vx, 2, L.vz); if (rand() < 0.2) addFire(cwx(c), cwy(c), cwz(c), rr(6, 12)); } }
+      const pi = personNear(L.x, L.z, 1.6); if (pi >= 0) { killPerson(pi); smoke(L.x, y + 0.5, L.z, 0, 2, 0, 1, 0.4, 1, 0x333333, 0x777777); }
+      for (const c of cars) if (c.st !== 4 && Math.hypot(c.x - L.x, c.z - L.z) < 1.8) { if (c.st === 0) wreckCar(c, 0, 1, 0); c.burn = 12; }
+      propsNear(L.x, L.z, 1.8, i => knockProp(i, true));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  UFO: tractor beam abducts people, cars and cows; a death ray picks off buildings
+// ---------------------------------------------------------------------------
+let ufo = null;
+function makeUfo() {
+  const g = new THREE.Group();
+  const hull = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.MeshPhongMaterial({ color: 0xb8c2cc, shininess: 120, specular: 0xffffff })); hull.scale.set(7, 1.5, 7); g.add(hull);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(6.6, 0.45, 8, 40).rotateX(Math.PI / 2), lam(0x7d8790)); g.add(rim);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(2.7, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshPhongMaterial({ color: 0x8ff0ff, transparent: true, opacity: 0.55, shininess: 150 })); dome.position.y = 1; g.add(dome);
+  const alien = new THREE.Mesh(new THREE.SphereGeometry(0.9, 10, 8), lam(0x6ee06e)); alien.position.y = 1.9; g.add(alien);
+  for (const sx of [-1, 1]) { const eye = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), new THREE.MeshBasicMaterial({ color: 0x000000 })); eye.scale.set(1, 1.4, 0.6); eye.position.set(sx * 0.35, 2.05, 0.75); g.add(eye); }
+  const lights = [];
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28, l = new THREE.Mesh(new THREE.SphereGeometry(0.35, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); l.position.set(Math.cos(a) * 5.6, -0.8, Math.sin(a) * 5.6); g.add(l); lights.push(l); }
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 5.5, 1, 20, 1, true).translate(0, -0.5, 0), new THREE.MeshBasicMaterial({ color: 0x9dff9d, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+  g.add(beam);
+  return { g: shadowAll(g), lights, beam };
+}
+function spawnUfo(x, z) {
+  if (ufo) { ufo.tx = x; ufo.tz = z; tone(900, 1400, 0.3, 'sine', 0.1); return; }
+  const m = makeUfo(); scene.add(m.g);
+  ufo = { m, x: x + 120, z: z - 120, y: Math.max(TOPY + 14, 45), tx: x, tz: z, t: 0, rayT: 3, ray: null, hp: 70, pos: new THREE.Vector3(), rad: 7, abducted: 0 };
+  ufo.air = registerAircraft({ pos: ufo.pos, rad: 7, hit: p => { if (!ufo) return; ufo.hp -= p; if (ufo.hp <= 0) downUfo(); } });
+  toast('🛸 UNIDENTIFIED FLYING OBJECT!', 'ufo', 1);
+  tone(400, 1600, 1.2, 'sine', 0.12); tone(1600, 300, 1.2, 'sine', 0.1, 1.2);
+}
+function downUfo() {
+  const u = ufo; ufo = null; unregisterAircraft(u.air);
+  u.m.beam.visible = false;
+  addFaller(u.m.g, u.pos.clone(), new THREE.Vector3(rr(-6, 6), -2, rr(-6, 6)), 6, 3.5, () => toast(`🛸 UFO DOWN! (${u.abducted} abducted)`, 'ufodown', 1));
+}
+const ufoRayMat = new THREE.MeshBasicMaterial({ color: 0x6aff6a, toneMapped: false });
+function updateUfo(dt) {
+  if (!ufo) return;
+  const u = ufo; u.t += dt;
+  const dx = u.tx - u.x, dz = u.tz - u.z, d = Math.hypot(dx, dz);
+  if (d > 1) { const sp = Math.min(22, d * 0.8); u.x += dx / d * sp * dt; u.z += dz / d * sp * dt; }
+  else if (u.t % 9 < dt) { u.tx = clamp(u.x + rr(-30, 30), -HALF + 10, HALF - 10); u.tz = clamp(u.z + rr(-30, 30), -HALF + 10, HALF - 10); }
+  u.pos.set(u.x, u.y + Math.sin(u.t * 1.6) * 0.8, u.z);
+  u.m.g.position.copy(u.pos); u.m.g.rotation.y += dt * 1.2; u.m.g.rotation.z = Math.sin(u.t * 0.9) * 0.06;
+  u.m.lights.forEach((l, i) => l.material.color.setHSL(((u.t * 0.5 + i / 12) % 1), 1, 0.6));
+  // tractor beam
+  const gy = groundAt(u.x, u.z), beamLen = u.pos.y - gy;
+  const beaming = d < 6;
+  u.m.beam.visible = beaming; u.m.beam.scale.set(1, beamLen, 1); u.m.beam.position.y = -0.6;
+  if (beaming) {
+    for (let i = 0; i < P_MAX; i++) {
+      const s = pSt[i]; if (!s || s === 4) continue;
+      const ex = pX[i] - u.x, ez = pZ[i] - u.z; if (ex * ex + ez * ez > 30) continue;
+      if (s !== 3) launchPerson(i, -ex * 0.3, 3, -ez * 0.3);
+      pVY[i] = Math.max(pVY[i], 4) + G * dt; pVX[i] *= 0.9; pVZ[i] *= 0.9;
+      if (pY[i] > u.pos.y - 1.5) { removePerson(i); u.abducted++; if (u.abducted % 10 === 1) toast(`🛸 ${u.abducted} abducted`, 'abd', 2); tone(1200, 2400, 0.15, 'sine', 0.06); }
+    }
+    for (const c of cars) {
+      if (c.st === 4 || Math.hypot(c.x - u.x, c.z - u.z) > 5) continue;
+      if (c.st !== 1) wreckCar(c, 0, 3, 0);
+      c.vy = Math.max(c.vy, 3) + G * dt; c.vx *= 0.9; c.vz *= 0.9;
+      if (c.y > u.pos.y - 2) { removeCar(c); u.abducted++; }
+    }
+    propsNear(u.x, u.z, 5, i => { if (prK[i] === K_COW && rand() < dt * 2) { knockProp(i); u.abducted++; toast('🐄 Moo?!', 'moo', 3); } });
+  }
+  // death ray
+  u.rayT -= dt;
+  if (u.rayT <= 0 && !u.ray) {
+    u.rayT = rr(2.5, 4.5);
+    const cands = buildings.filter(b => b.alive > 0 && b.kind !== 'bridge' && Math.hypot(b.cx - u.x, b.cz - u.z) < 35);
+    if (cands.length) {
+      const b = pickOne(cands); const c = pickOne(b.cells);
+      if (alive[c]) {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1, 6).translate(0, 0.5, 0), ufoRayMat); scene.add(m);
+        u.ray = { m, x: cwx(c), y: cwy(c), z: cwz(c), t: 1.4 };
+        tone(1500, 300, 1.2, 'sawtooth', 0.06);
+      }
+    }
+  }
+  if (u.ray) {
+    const r = u.ray; r.t -= dt;
+    tmpV.set(r.x - u.pos.x, r.y - u.pos.y, r.z - u.pos.z); const len = tmpV.length();
+    r.m.position.copy(u.pos); r.m.quaternion.setFromUnitVectors(UP, tmpV.normalize()); r.m.scale.set(1, len, 1);
+    if (rand() < dt * 20) burnAt(r.x, r.y, r.z, 1.6, 0.8);
+    for (let n = 0; n < 2; n++) spawnFx(firePool, r.x, r.y, r.z, rr(-4, 4), rr(1, 6), rr(-4, 4), 0.4, 0.3, 0.05, 0xd0ffd0, 0x30ff30, 1, -G);
+    if (r.t <= 0) { scene.remove(r.m); u.ray = null; }
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Sinkhole: the ground gives way and swallows whatever stands on it
+// ---------------------------------------------------------------------------
+const sinkholes = [];
+function spawnSinkhole(x, z) {
+  sinkholes.push({ x, z, t: 0, R: rr(7, 10), depth: 16, done: 0 });
+  toast('🕳️ SINKHOLE!', 'sink', 1); fleeFrom(x, z, 40);
+}
+function updateSinkholes(dt) {
+  for (let k = sinkholes.length - 1; k >= 0; k--) {
+    const S = sinkholes[k];
+    S.t += dt;
+    const f = Math.min(1, S.t / 2.5), step = f - S.done; S.done = f;
+    if (step > 0) {
+      const R = S.R;
+      for (let iz = Math.max(1, Math.floor(S.z + HALF - R - 2)); iz <= Math.min(MAP - 1, Math.ceil(S.z + HALF + R + 2)); iz++)
+        for (let ix = Math.max(1, Math.floor(S.x + HALF - R - 2)); ix <= Math.min(MAP - 1, Math.ceil(S.x + HALF + R + 2)); ix++) {
+          const d = Math.hypot(ix - HALF - S.x, iz - HALF - S.z) / R;
+          const prof = d < 0.75 ? 1 : d < 1.15 ? 1 - (d - 0.75) / 0.4 : 0;
+          hv[iz * HV + ix] -= S.depth * prof * step;
+        }
+      groundGeoDirty = true;
+      // everything standing over the hole loses its footing
+      for (const b of buildings) {
+        if (b.alive <= 0 || Math.abs(b.cx - S.x) > R + b.w || Math.abs(b.cz - S.z) > R + b.d) continue;
+        let hit = false;
+        for (const c of b.cells) if (alive[c] && CANCH[c] && Math.hypot(cwx(c) - S.x, cwz(c) - S.z) < R * f) { breakCell(c, (S.x - cwx(c)) * 0.3, -3, (S.z - cwz(c)) * 0.3); hit = true; }
+        if (hit) dirtyB.add(b);
+      }
+      for (let i = 0; i < D_MAX; i++) if (dState[i] === 2 && Math.hypot(dPX[i] - S.x, dPZ[i] - S.z) < R) wake(i);
+      for (let i = 0; i < P_MAX; i++) { const s = pSt[i]; if (s && s !== 4 && Math.hypot(pX[i] - S.x, pZ[i] - S.z) < R * f) launchPerson(i, (S.x - pX[i]) * 0.3, 0, (S.z - pZ[i]) * 0.3); }
+      for (const c of cars) if (c.st !== 4 && Math.hypot(c.x - S.x, c.z - S.z) < R * f) wreckCar(c, (S.x - c.x) * 0.3, 0, (S.z - c.z) * 0.3);
+      propsNear(S.x, S.z, R * f, i => knockProp(i));
+      for (let n = 0; n < 6; n++) { const a = rand() * 6.28; smoke(S.x + Math.cos(a) * R, terrainH(S.x, S.z) + 2, S.z + Math.sin(a) * R, -Math.cos(a) * 2, rr(2, 5), -Math.sin(a) * 2, rr(2, 4), 1.5, 4, DUST[0], DUST[1], 0.8); }
+      shake.amt = Math.max(shake.amt, 1.5);
+      if (rand() < 0.3) boom(1);
+    }
+    if (S.t > 2.5) {
+      gctx.save(); const gr = gctx.createRadialGradient(gpt(S.x), gpt(S.z), 0, gpt(S.x), gpt(S.z), S.R * 1.15 * PX);
+      gr.addColorStop(0, '#20160f'); gr.addColorStop(0.7, '#3d2c1f'); gr.addColorStop(1, 'rgba(90,70,50,0)');
+      gctx.fillStyle = gr; gctx.beginPath(); gctx.arc(gpt(S.x), gpt(S.z), S.R * 1.15 * PX, 0, 7); gctx.fill(); gctx.restore(); groundDirty = true;
+      sinkholes.splice(k, 1);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Rogue wave: a ring of water racing out across the sea, capsizing anything afloat
+// ---------------------------------------------------------------------------
+const rogueWaves = [];
+const waveMat = new THREE.MeshPhongMaterial({ color: 0xdff4ff, transparent: true, opacity: 0.75, shininess: 80, flatShading: true });
+function spawnRogueWave(x, z) {
+  if (depthStill(x, z) < 0.5) return toast('🌊 Tap on open water', 'wavewater', 1);
+  const m = new THREE.Mesh(new THREE.TorusGeometry(1, 0.5, 6, 72).rotateX(Math.PI / 2), waveMat); m.scale.set(1, 3, 1); scene.add(m);
+  rogueWaves.push({ m, x, z, R: 2, H: 4.5, hit: new Set() });
+  toast('🌊 ROGUE WAVE!', 'rogue', 1); whoosh();
+}
+function updateRogueWaves(dt) {
+  for (let k = rogueWaves.length - 1; k >= 0; k--) {
+    const W = rogueWaves[k];
+    W.R += 15 * dt; W.H = 4.5 * Math.max(0, 1 - W.R / 150);
+    W.m.position.set(W.x, WL + W.H * 0.25, W.z); W.m.scale.set(W.R, Math.max(0.2, W.H), W.R);
+    W.m.material.opacity = 0.75 * Math.min(1, W.H / 2);
+    if (W.H < 0.3) { scene.remove(W.m); rogueWaves.splice(k, 1); continue; }
+    for (const b of boats) {
+      if (b.st === 2 || W.hit.has(b)) continue;
+      const d = Math.hypot(b.x - W.x, b.z - W.z);
+      if (Math.abs(d - W.R) > 2 + b.len * 0.3) continue;
+      W.hit.add(b);
+      const small = b.len < 5;
+      b.heel = small ? 1.2 : b.len > 12 ? 0.25 : 0.5; b.hp -= (small ? 999 : 12) * W.H / 4.5 + (b.len < 10 ? 10 : 0);
+      splash(b.x, WL + 0.5, b.z, 18, 1.4);
+      if (b.hp <= 0) { sinkBoat(b); if (small) toast('🌊 Capsized!', 'capsize', 2); }
+    }
+    // spray along the crest, and it smashes over the shore
+    for (let n = 0; n < 6; n++) {
+      const a = rand() * 6.28, sx = W.x + Math.cos(a) * W.R, sz = W.z + Math.sin(a) * W.R, th = terrainH(sx, sz);
+      if (th < WL - 0.2) { if (rand() < 0.4) spawnFx(smokePool, sx, WL + W.H * 0.5, sz, Math.cos(a) * 4, rr(2, 5) * W.H / 4, Math.sin(a) * 4, rr(0.6, 1.2), 0.6, 1.2, 0xffffff, 0xdff0ff, 1, -G * 0.5); }
+      else if (th < WL + W.H * 0.6) {
+        splash(sx, th + 0.2, sz, 3, 0.8);
+        const pi = personNear(sx, sz, 2.5); if (pi >= 0) launchPerson(pi, Math.cos(a) * 6, 3, Math.sin(a) * 6);
+        for (const c of cars) if (c.st === 0 && Math.hypot(c.x - sx, c.z - sz) < 2.5) wreckCar(c, Math.cos(a) * 5, 2, Math.sin(a) * 5);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Icebergs: drift across the water toward shipping. Ships that hit one go down.
+// ---------------------------------------------------------------------------
+const bergs = [];
+const iceMats = [new THREE.MeshLambertMaterial({ color: 0xf4fbff, flatShading: true }), new THREE.MeshLambertMaterial({ color: 0xc9ecfa, flatShading: true })];
+function spawnIceberg(x, z) {
+  if (depthStill(x, z) < 0.8) return toast('🧊 Icebergs need open water', 'bergwater', 1);
+  if (bergs.length >= 4) { const o = bergs.shift(); scene.remove(o.g); }
+  const g = new THREE.Group(), R = rr(3.5, 5.5);
+  for (let n = 0; n < 5; n++) {
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), iceMats[n % 2]);
+    m.position.set(rr(-1, 1) * R * 0.5, rr(-0.5, 1.4) * R * 0.5, rr(-1, 1) * R * 0.5); m.scale.set(R * rr(0.5, 0.9), R * rr(0.6, 1.3), R * rr(0.5, 0.9)); m.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+    g.add(m);
+  }
+  const under = new THREE.Mesh(new THREE.IcosahedronGeometry(R * 1.3, 0), new THREE.MeshLambertMaterial({ color: 0x7fc8e6, transparent: true, opacity: 0.5, flatShading: true })); under.position.y = -R * 0.9; g.add(under);
+  shadowAll(g); scene.add(g);
+  // aim at the nearest ship
+  let tgt = null, bd = 1e9; for (const b of boats) if (b.st !== 2) { const d = Math.hypot(b.x - x, b.z - z); if (d < bd) { bd = d; tgt = b; } }
+  const a = tgt ? Math.atan2(tgt.z - z, tgt.x - x) : rand() * 6.28;
+  bergs.push({ g, x, z, R, vx: Math.cos(a) * 3, vz: Math.sin(a) * 3, tgt, life: 70, bob: rand() * 6 });
+  toast('🧊 ICEBERG!', 'berg', 1);
+}
+function updateIcebergs(dt) {
+  for (let k = bergs.length - 1; k >= 0; k--) {
+    const B = bergs[k];
+    B.life -= dt;
+    if (B.tgt && B.tgt.st !== 2) { const a = Math.atan2(B.tgt.z - B.z, B.tgt.x - B.x); B.vx += (Math.cos(a) * 3.2 - B.vx) * dt * 0.4; B.vz += (Math.sin(a) * 3.2 - B.vz) * dt * 0.4; }
+    const f = waterFlow(B.x, B.z); B.vx += f.x * dt * 0.3; B.vz += f.z * dt * 0.3;
+    const nx = B.x + B.vx * dt, nz = B.z + B.vz * dt;
+    if (depthStill(nx, nz) > 0.6 || waterSurf(nx, nz) - groundAt(nx, nz) > 0.8) { B.x = nx; B.z = nz; }
+    else { B.vx *= -0.3; B.vz *= -0.3; if (rand() < 0.3) splash(nx, WL + 0.3, nz, 6, 1); const c = cellAt(nx, WL + 1, nz); if (c >= 0) explodeSoft(nx, WL + 1, nz, 2.5, 6); }
+    for (const b of boats) {
+      if (b.st === 2) continue;
+      const d = Math.hypot(b.x - B.x, b.z - B.z);
+      if (d < B.R + b.len * 0.4) {
+        sinkBoat(b); splash(b.x, WL + 0.5, b.z, 30, 2); boom(1.5);
+        toast(b.kind === 'cruise' ? '🧊🛳️ THE CRUISE SHIP STRUCK AN ICEBERG!' : '🧊 Ship struck an iceberg!', 'bergsink', 1.5);
+        B.tgt = null; let bd = 1e9; for (const o of boats) if (o.st !== 2 && o !== b) { const dd = Math.hypot(o.x - B.x, o.z - B.z); if (dd < bd) { bd = dd; B.tgt = o; } }
+      }
+    }
+    const melt = B.life < 10 ? Math.max(0.01, B.life / 10) : 1;
+    B.g.position.set(B.x, waterSurf(B.x, B.z) + Math.sin(time * 0.8 + B.bob) * 0.2, B.z); B.g.scale.setScalar(melt); B.g.rotation.y += dt * 0.05;
+    if (B.life <= 0) { scene.remove(B.g); bergs.splice(k, 1); }
+  }
+}
+
+function updateExtras(dt) {
+  updateLaser(dt);
+  updatePets(dt);
+  updateHoles(dt);
+  updateVolcanos(dt);
+  updateUfo(dt);
+  updateSinkholes(dt);
+  updateRogueWaves(dt);
+  updateIcebergs(dt);
+}
+function clearExtras() {
+  for (const p of pets) scene.remove(p.m.g); pets.length = 0;
+  for (const H of holes) scene.remove(H.g); holes.length = 0;
+  volcanos.length = 0; lavaBlobs.length = 0; sinkholes.length = 0;
+  if (ufo) { scene.remove(ufo.m.g); if (ufo.ray) scene.remove(ufo.ray.m); unregisterAircraft(ufo.air); ufo = null; }
+  for (const W of rogueWaves) scene.remove(W.m); rogueWaves.length = 0;
+  for (const B of bergs) scene.remove(B.g); bergs.length = 0;
+}

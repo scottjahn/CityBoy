@@ -165,8 +165,7 @@ function updateStorm(dt) {
   storm.amt += (storm.want - storm.amt) * Math.min(1, dt * 0.8);
   storm.want = 0;
   const k = storm.amt;
-  hemiLight.intensity = BASE_LIGHT.hemi * (1 - 0.45 * k);
-  sun.intensity = BASE_LIGHT.sun * (1 - 0.7 * k);
+  // light levels are applied by updateDayNight (ambience.js)
   if (rainGain) rainGain.gain.value = soundOn ? k * 0.5 : 0;
   rainMesh.visible = k > 0.05;
   if (!rainMesh.visible) return;
@@ -712,5 +711,6 @@ function clearHazards() {
   if (tsu.on) tsu.receding = true;
   if (flood.on) flood.phase = 'fall';
   fires.length = 0;
+  clearExtras(); clearAir();
   toast('🧯 All clear', 'clear', 0.5);
 }

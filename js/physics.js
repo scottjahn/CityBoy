@@ -146,6 +146,7 @@ function dropAtt(a, vx = 0, vy = 0, vz = 0) {
   attAlive[a] = 0;
   attMeshOf[a].setMatrixAt(attLocal[a], ZERO_M); attDirty.add(attMeshOf[a]);
   const k = ATT.kind[a];
+  if (k === A_LIGHT) return;
   const col = k === A_SIGN ? SIGN_BG[ATT.mesh[a] % SIGN_BG.length].replace('#', '0x') * 1 : ATT.col[a];
   spawnDebris(ATT.x[a], ATT.y[a] + 0.25, ATT.z[a], vx * 0.5 + rr(-1, 1), vy * 0.5 + rr(0, 2), vz * 0.5 + rr(-1, 1), col, k === A_SIGN ? 0.9 : 0.55);
   const p = attPerson[a];
@@ -181,6 +182,12 @@ function breakCell(i, vx = 0, vy = 0, vz = 0, debris = true) {
     else {
       stats.bDown++;
       if (b.kind === 'rocket') toast('🚀 ROCKET DOWN!', 'rocket', 2);
+      else if (b.kind === 'xtree') toast('🎄 THE CHRISTMAS TREE IS DOWN!', 'xtree', 2);
+      else if (b.kind === 'xpumpkin') toast('🎃 GIANT PUMPKIN SMASHED!', 'xpump', 2);
+      else if (b.kind === 'church') toast('⛪ Church collapsed', 'church', 2);
+      else if (b.kind === 'tower') toast('🗼 Control tower down!', 'atc', 2);
+      else if (b.kind === 'terminal') toast('🛫 Airport terminal destroyed!', 'term', 2);
+      else if (b.kind === 'barn' || b.kind === 'silo') toast(b.kind === 'barn' ? '🐄 Barn flattened' : '🌾 Silo toppled', 'farmb', 2);
       else if (b.h >= 40) toast('🏙️ SKYSCRAPER DOWN!', 'sky', 2);
     }
   }
@@ -234,6 +241,13 @@ function knockProp(i, burn = false) {
   a.setMatrixAt(prL[i], ZERO_M); b.setMatrixAt(prL[i], ZERO_M); propsDirty = true;
   const y = prY[i];
   if (prK[i] === K_PANEL) { spawnDebris(prX[i], y + 0.7, prZ[i], rr(-3, 3), rr(3, 7), rr(-3, 3), 0x1d2f5a, 0.7); return; }
+  const PD = { [K_LAMP]: [0x3a3f46, 0xfff2c8], [K_PUMPKIN]: [0xf77f00, 0xf48c06], [K_SNOWMAN]: [0xf4f7fb, 0x1a1a1a], [K_COW]: [0xf3efe4, 0x26221f], [K_HAY]: [0xd9b44a, 0xb08a30] }[prK[i]];
+  if (PD) {
+    spawnDebris(prX[i], y + 0.6, prZ[i], rr(-3, 3), rr(3, 7), rr(-3, 3), PD[0], prK[i] === K_COW ? 0.8 : 0.55);
+    spawnDebris(prX[i], y + 0.6, prZ[i], rr(-3, 3), rr(3, 7), rr(-3, 3), PD[1], 0.35);
+    if (prK[i] === K_COW && rand() < 0.5) toast('🐄 Moo!', 'moo', 4);
+    return;
+  }
   spawnDebris(prX[i], y + 1.2, prZ[i], rr(-3, 3), rr(3, 7), rr(-3, 3), burn ? 0x2a2a22 : 0x4f7a32, 0.7);
   spawnDebris(prX[i], y + 0.5, prZ[i], rr(-3, 3), rr(2, 5), rr(-3, 3), 0x6b4a2f, 0.4);
 }
@@ -243,6 +257,7 @@ function knockProp(i, burn = false) {
 // ---------------------------------------------------------------------------
 function explode(x, y, z, r, power, opt = {}) {
   const r2 = r * r;
+  if (Math.abs(x) < HALF && Math.abs(z) < HALF) { incident.x = x; incident.z = z; incident.t = time; }
   const gx0 = Math.max(0, Math.floor(x + HALF - r)), gx1 = Math.min(MAP - 1, Math.floor(x + HALF + r));
   const gz0 = Math.max(0, Math.floor(z + HALF - r)), gz1 = Math.min(MAP - 1, Math.floor(z + HALF + r));
   const gy0 = Math.max(0, Math.floor(y - r)), gy1 = Math.min(MAXH - 1, Math.floor(y + r));
