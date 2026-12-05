@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 //  Debris
 // ---------------------------------------------------------------------------
-const D_MAX = IS_TOUCH ? 6000 : 9000;
+const D_MAX = QUALITY.dMax;
 const dPX = new Float32Array(D_MAX), dPY = new Float32Array(D_MAX), dPZ = new Float32Array(D_MAX);
 const dVX = new Float32Array(D_MAX), dVY = new Float32Array(D_MAX), dVZ = new Float32Array(D_MAX);
 const dRX = new Float32Array(D_MAX), dRY = new Float32Array(D_MAX), dRZ = new Float32Array(D_MAX);
@@ -162,6 +162,7 @@ function breakCell(i, vx = 0, vy = 0, vz = 0, debris = true) {
   for (let a = attHead[i]; a >= 0; a = attNext[a]) dropAtt(a, vx, vy, vz);
   const b = buildings[CB[i]];
   b.alive--; stats.cellsLost++;
+  if (b.kind === 'ship') shipCellLost(b, i);
   const x = cwx(i), y = cwy(i), z = cwz(i);
   if (b.occ > 0) {
     b.deathAcc += b.occ / (b.alive + 1) * 0.85;
@@ -201,7 +202,8 @@ function checkSupport(b) {
   const stack = [];
   let groundAlive = 0;
   for (const c of b.cells) if (alive[c] && CANCH[c]) { stack.push(c); stamp[c] = stampId; groundAlive++; }
-  const collapseAll = b.kind !== 'bridge' && groundAlive < b.ground * 0.4;
+  if (b.kind === 'ship') { if (b.sunk) return; if (groundAlive < b.ground * 0.6) { sinkShip(b); return; } }
+  const collapseAll = b.kind !== 'bridge' && b.kind !== 'ship' && groundAlive < b.ground * 0.4;
   if (!collapseAll) {
     while (stack.length) {
       const c = stack.pop(); const x = CX[c], y = CY[c], z = CZ[c];
@@ -312,7 +314,7 @@ function explode(x, y, z, r, power, opt = {}) {
 //  Fires: burn on, char walls, spread through buildings and across streets
 // ---------------------------------------------------------------------------
 const fires = [];
-const FIRE_MAX = IS_TOUCH ? 90 : 150;
+const FIRE_MAX = QUALITY.fireMax;
 function addFire(x, y, z, life) {
   if (fires.length >= FIRE_MAX) fires.shift();
   fires.push({ x, y, z, life, acc: 0, next: rr(0.8, 2) });

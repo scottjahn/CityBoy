@@ -12,8 +12,8 @@ function makePool(n, material) {
     age: new Float32Array(n), life: new Float32Array(n), s0: new Float32Array(n), s1: new Float32Array(n),
     c0: new Float32Array(n * 3), c1: new Float32Array(n * 3), drag: new Float32Array(n), buoy: new Float32Array(n), on: new Uint8Array(n) };
 }
-const firePool = makePool(IS_TOUCH ? 2200 : 3200, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
-const smokePool = makePool(IS_TOUCH ? 3200 : 5000, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }));
+const firePool = makePool(QUALITY.fire, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
+const smokePool = makePool(QUALITY.smoke, new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }));
 function spawnFx(p, x, y, z, vx, vy, vz, life, s0, s1, c0, c1, drag = 1.5, buoy = 0) {
   const i = p.cur; p.cur = (p.cur + 1) % p.n;
   p.x[i] = x; p.y[i] = y; p.z[i] = z; p.vx[i] = vx; p.vy[i] = vy; p.vz[i] = vz;

@@ -40,7 +40,7 @@ function waterFlow(x, z) {
   if (TYPE === 'river' && HAS_WATER) flowV.z = 1.1;
   return flowV;
 }
-const DYN_SIZE = 300, DYN_SEG = IS_TOUCH ? 110 : 150;
+const DYN_SIZE = 300, DYN_SEG = QUALITY.dynSeg;
 const dynGeo = new THREE.PlaneGeometry(DYN_SIZE, DYN_SIZE, DYN_SEG, DYN_SEG).rotateX(-Math.PI / 2);
 dynGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(dynGeo.attributes.position.count * 3), 3));
 const dynGround = new Float32Array(dynGeo.attributes.position.count);
@@ -50,7 +50,7 @@ let dynT = 0;
 function updateWaterMesh(dt) {
   if (!waterActive()) { dynMesh.visible = false; return; }
   dynMesh.visible = true;
-  dynT -= dt; if (dynT > 0) return; dynT = IS_TOUCH ? 0.06 : 0.03;
+  dynT -= dt; if (dynT > 0) return; dynT = QUALITY.dynT;
   const pos = dynGeo.attributes.position, col = dynGeo.attributes.color;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), g = groundAt(x, z);
@@ -155,7 +155,7 @@ function updateFlood(dt) {
 }
 // rain + darkened sky, shared by floods and lightning storms
 const storm = { want: 0, amt: 0 };
-const RAIN_N = IS_TOUCH ? 700 : 1400;
+const RAIN_N = QUALITY.rain;
 const rainPos = new Float32Array(RAIN_N * 6);
 const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
 const rainMesh = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xaecbe6, transparent: true, opacity: 0.55 }));
@@ -519,10 +519,10 @@ function startLightning(x, z) {
 }
 function strikeLightning(S) {
   // lightning prefers the tallest thing nearby
-  let best = null, bt = -1;
+  let best = null, bt = -1e9;
   for (let n = 0; n < 12; n++) {
     const a = rand() * 6.28, r = rr(0, 28), x = S.x + Math.cos(a) * r, z = S.z + Math.sin(a) * r;
-    let top = groundAt(x, z), cell = -1;
+    let top = Math.max(groundAt(x, z), WL), cell = -1;
     for (let y = MAXH - 1; y >= Math.max(0, Math.floor(top)); y--) { const c = cellAt(x, y + 0.5, z); if (c >= 0) { top = y + 1; cell = c; break; } }
     const score = top + rand() * 6;
     if (score > bt) { bt = score; best = { x, z, top, cell }; }

@@ -171,10 +171,14 @@
     <div class="cards" id="mLocs"></div>
     <h2>Terrain</h2>
     <div class="cards" id="mTypes"></div>
+    <h2 id="mNavyH">Navy</h2>
+    <div class="cards" id="mNavy"></div>
     <h2>Size</h2>
     <div class="cards" id="mSizes"></div>
     <h2>Celebration</h2>
     <div class="cards" id="mFests"></div>
+    <h2>Graphics</h2>
+    <div class="cards" id="mQuality"></div>
     <div class="tips">🔦 Hold the laser to melt anything · 🐱 Unleash a giant pet · ✈️ Shoot down airliners and 747s · 🚁 Fly the Apache yourself · 🌙 Full day / night cycle · 🫧 On the Moon, people bounce and domes crack.</div>
     <div class="row"><button class="ghost" id="mResume">Back to the city</button><button class="go" id="mGo">Start destroying</button></div>
   </div>
@@ -199,7 +203,7 @@ window.THREE = THREE; window.mergeGeometries = mergeGeometries;
 // game scripts share one global scope and run in this order
 // on a local dev server, never reuse a cached script
 const bust = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? '?t=' + Date.now() : '';
-for (const f of ['core', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'air', 'extras', 'ambience', 'ui', 'main']) {
+for (const f of ['core', 'fleet', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'air', 'extras', 'ambience', 'ui', 'main']) {
   const s = document.createElement('script'); s.src = 'js/' + f + '.js' + bust; s.async = false; document.body.appendChild(s);
 }
 </script>

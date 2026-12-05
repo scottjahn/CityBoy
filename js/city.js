@@ -11,7 +11,8 @@ function groundAt(x, z) {
   const gx = Math.floor(x + HALF), gz = Math.floor(z + HALF);
   const t = terrainH(x, z);
   if (gx < 0 || gz < 0 || gx >= MAP || gz >= MAP) return t;
-  return t + rubble[gz * MAP + gx];
+  const k = gz * MAP + gx, d = DECK[k];
+  return d && d > t ? d : t + rubble[k];
 }
 function cellAt(x, y, z) {
   const gx = Math.floor(x + HALF), gy = Math.floor(y), gz = Math.floor(z + HALF);
@@ -45,6 +46,7 @@ function classifyEdge(a, b) {
     if (wet) { if (first < 0) first = s; last = s; }
   }
   if (first < 0) e.kind = 'land';
+  else if (NAVY) e.kind = 'none';
   else { e.kind = 'bridge'; e.g0 = first * 0.5 - 1.2; e.g1 = last * 0.5 + 1.2; }
   return e;
 }
@@ -57,7 +59,7 @@ for (let j = 0; j <= BLOCKS; j++) for (let i = 0; i <= BLOCKS; i++) {
 //  taking the two outermost block rows of the flattest dry side
 // ---------------------------------------------------------------------------
 let AIRPORT = null;
-if (LOC === 'earth' && (SIZE === 'town' || SIZE === 'mega') && TYPE !== 'mountain' && TYPE !== 'island') {
+if (LOC === 'earth' && (SIZE === 'town' || SIZE === 'mega') && TYPE !== 'mountain' && TYPE !== 'island' && !OPEN_SEA) {
   let best = null;
   for (const horiz of [true, false]) for (const outer of [0, BLOCKS]) {
     const dir = outer === 0 ? 1 : -1, in1 = outer + dir, in2 = outer + 2 * dir;
@@ -191,6 +193,7 @@ for (let bx = 0; bx < BLOCKS; bx++) for (let bz = 0; bz < BLOCKS; bz++) {
   for (let z = oz; z <= oz + BLOCK; z += 2) for (let x = ox; x <= ox + BLOCK; x += 2) { tot++; if (hvRaw[vI(x, z)] >= LAND) dry++; }
   if (dry < tot * 0.5) { info.use = 'water'; continue; }
   const cxm = ox + BLOCK / 2 - HALF, czm = oz + BLOCK / 2 - HALF, bd = Math.hypot(cxm, czm);
+  if (TYPE === 'harbor' && Math.hypot((cxm - FORD.x) / FORD.rx, (czm - FORD.z) / FORD.rz) < 1.3) { info.use = 'airfield'; continue; }
   if (PLANET.domes && !info.dome) { info.use = rand() < 0.75 ? 'solar' : 'pad'; continue; }
   const centre = bx === Math.floor(MID) && bz === Math.floor(MID);
   if (SIZE === 'farm' || SIZE === 'village') {
@@ -474,7 +477,7 @@ for (const lot of planLots) {
     finishBuilding(b, w, d, 1.5); continue;
   }
   const dtC = TYPE === 'mountain' ? 52 : SIZE === 'mega' ? 80 : 66;
-  const dt = clamp(1 - Math.hypot(lcx, lcz) / dtC, 0, 1);
+  const dt = TYPE === 'harbor' ? rr(0, 0.25) : clamp(1 - Math.hypot(lcx, lcz) / dtC, 0, 1);   // the naval base stays low-rise
   let kind;
   if (lot.special === 'farmhouse') kind = 'res';
   else if (SMALL) kind = w * d >= 9 && rand() < 0.22 ? 'store' : 'res';
@@ -643,6 +646,8 @@ if (FEATURE) {
     finishBuilding(b, 6, 6, 0);
   }
 }
+buildFleet();
+
 // holiday light strings along roof edges (attachments, so they fall when their cell does)
 const A_LIGHT = 4;
 const LIGHT_COLS = FEST === 'christmas' ? [0xff2a2a, 0x2aff5a, 0xffd23f, 0x3a8bff, 0xffffff] : FEST === 'halloween' ? [0xff7a00, 0x9b30ff, 0x7cff3a, 0xff7a00] : [0xffd700, 0xffffff, 0x9ad0ff, 0xff4fd8];
@@ -662,7 +667,7 @@ if (FEST !== 'none') {
       }
     }
   }
-  const MAXL = IS_TOUCH ? 2600 : 5200;
+  const MAXL = QUALITY.lights;
   cand.sort((a, b) => b[0] - a[0] || rand() - 0.5);
   const keep = Math.min(MAXL, cand.length), step = cand.length > keep ? cand.length / keep : 1;
   for (let k = 0; k < cand.length && ATT.kind.length < 16000; k++) {
@@ -881,7 +886,7 @@ for (const e of EDGES) {
 }
 const treeKindAt = (x, z, h) => {
   if (TYPE === 'mountain') return h > 5 || rand() < 0.4 ? K_PINE : K_TREE;
-  if ((TYPE === 'island' || TYPE === 'coastal') && h < 3.2) { const k = Math.round(z + HALF) * HV + Math.round(x + HALF); if (shoreMask && shoreMask[k]) return K_PALM; }
+  if ((TYPE === 'island' || TYPE === 'coastal' || TYPE === 'harbor') && h < 3.2) { const k = Math.round(z + HALF) * HV + Math.round(x + HALF); if (shoreMask && shoreMask[k]) return K_PALM; }
   return rand() < 0.15 ? K_PINE : K_TREE;
 };
 for (const info of BLOCKINFO) {

@@ -10,10 +10,27 @@ camTarget.y = Math.max(0, terrainH(0, 0));
 const clock = new THREE.Clock();
 let groundUpT = 0, groundGeoT = 0, balRecountT = 5;
 const prof = { sim: 0, render: 0 }; let frameStart = 0;
+const perf = { acc: 0, n: 0, fps: 60, el: null };
+if (/[?&]fps\b/.test(location.search)) { perf.el = document.createElement('div'); perf.el.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:50;font:12px monospace;color:#fff;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:4px;pointer-events:none'; document.body.appendChild(perf.el); }
+function setPixelRatio(pr) { pixelRatio = pr; renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); }
+function adaptQuality(raw) {
+  if (raw > 0.5 || document.hidden) return;
+  perf.acc += raw; perf.n++;
+  if (perf.acc < 2) return;
+  perf.fps = perf.n / perf.acc; perf.acc = 0; perf.n = 0;
+  if (perf.el) perf.el.textContent = `${perf.fps.toFixed(0)} fps · ${QUALITY.name} · ${pixelRatio.toFixed(2)}x${sun.castShadow ? ' · shadows' : ''}`;
+  if (QUALITY.pick !== 'auto' || menuOpen) return;
+  if (perf.fps < 26) {
+    if (pixelRatio > QUALITY.prMin + 0.01) setPixelRatio(Math.max(QUALITY.prMin, pixelRatio - 0.15));
+    else if (sun.castShadow) { sun.castShadow = false; renderer.shadowMap.enabled = false; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); }); }
+  } else if (perf.fps > 52 && pixelRatio < PR_CAP - 0.01) setPixelRatio(Math.min(PR_CAP, pixelRatio + 0.1));
+}
 function frame() {
   requestAnimationFrame(frame);
   frameStart = performance.now();
-  const rdt = Math.min(clock.getDelta(), 0.05);
+  const raw = clock.getDelta();
+  adaptQuality(raw);
+  const rdt = Math.min(raw, 0.05);
   // camera input (works while paused)
   if (!piloting && !menuOpen) {
     const ps = viewSize * 1.2 * rdt;
@@ -56,6 +73,7 @@ function simulate(dt, rdt) {
   updateWorms(dt);
   updateAir(dt);
   updateExtras(dt);
+  updateFleet(dt);
   updateFires(dt);
   if (dirtyB.size) { const list = [...dirtyB]; dirtyB.clear(); for (const b of list) checkSupport(b); }
   updateThreat(dt);
@@ -83,7 +101,7 @@ function afterSim(rdt) {
   if (attDirty.size) { for (const m of attDirty) m.instanceMatrix.needsUpdate = true; attDirty.clear(); }
   if (propsDirty) { for (const [a, b] of PROP_MESH) { a.instanceMatrix.needsUpdate = b.instanceMatrix.needsUpdate = true; } propsDirty = false; }
   groundUpT -= rdt;
-  if (groundDirty && groundUpT <= 0) { groundTex.needsUpdate = true; groundDirty = false; groundUpT = IS_TOUCH ? 0.3 : 0.15; }
+  if (groundDirty && groundUpT <= 0) { groundTex.needsUpdate = true; groundDirty = false; groundUpT = QUALITY.groundUp; }
   groundGeoT -= rdt;
   if (groundGeoDirty && groundGeoT <= 0) { refreshGroundGeo(); groundGeoDirty = false; groundGeoT = 0.25; for (let i = 0; i < NPROP; i++) if (prAlive[i]) { const y = terrainH(prX[i], prZ[i]); if (Math.abs(y - prY[i]) > 0.05) { prY[i] = y; const [a, b] = PROP_MESH[prK[i]]; a.getMatrixAt(prL[i], dummy.matrix); dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale); dummy.position.y = y - 0.05; dummy.updateMatrix(); a.setMatrixAt(prL[i], dummy.matrix); b.setMatrixAt(prL[i], dummy.matrix); propsDirty = true; } } }
   if (hintHideT > 0) { hintHideT -= rdt; if (hintHideT <= 0) hintEl.classList.add('gone'); }

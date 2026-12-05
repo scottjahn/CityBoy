@@ -24,7 +24,7 @@ function setTimeMode(m) {
 function cycleTimeMode() { setTimeMode(TIME_MODES[(TIME_MODES.indexOf(dayNight.mode) + 1) % 3]); toast(dayNight.mode === 'cycle' ? '🌗 Day / night cycle' : dayNight.mode === 'day' ? '☀️ Always day' : '🌙 Always night', 'time', 0.3); }
 
 // stars (always out on the Moon)
-const STAR_N = 900;
+const STAR_N = QUALITY.stars;
 const stars = (() => {
   const pos = new Float32Array(STAR_N * 3);
   for (let i = 0; i < STAR_N; i++) {
@@ -39,7 +39,7 @@ const stars = (() => {
 // pools of light under the street lamps
 const lampPools = (() => {
   const ids = []; for (let i = 0; i < NPROP; i++) if (prK[i] === K_LAMP) ids.push(i);
-  if (!ids.length) return null;
+  if (!ids.length || !QUALITY.pools) return null;
   const tex = canvasTex(64, 64, (g, w, h) => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,214,150,1)'); gr.addColorStop(1, 'rgba(255,214,150,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
   const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(4.2, 4.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), ids.length);
   ids.forEach((i, k) => { dummy.position.set(prX[i], prY[i] + 0.06, prZ[i]); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); m.setMatrixAt(k, dummy.matrix); });
@@ -95,7 +95,7 @@ function updateLights(dt) {
 }
 
 // snowfall (Christmas on Earth)
-const SNOW_N = FEST === 'christmas' && LOC === 'earth' ? (IS_TOUCH ? 900 : 1800) : 0;
+const SNOW_N = FEST === 'christmas' && LOC === 'earth' ? QUALITY.snow : 0;
 const snow = SNOW_N ? (() => {
   const pos = new Float32Array(SNOW_N * 3);
   for (let i = 0; i < SNOW_N; i++) { pos[i * 3] = rr(-90, 90); pos[i * 3 + 1] = rr(0, 90); pos[i * 3 + 2] = rr(-90, 90); }
@@ -125,7 +125,7 @@ function launchFirework(x, z) {
   rockets.push({ x, y: y0, z, vx: rr(-1.5, 1.5), vy: rr(24, 32), vz: rr(-1.5, 1.5), t: 0, fuse: rr(1.6, 2.3), col: pickOne(FW_COLS), kind: (rand() * 3) | 0 });
 }
 function burstFirework(r) {
-  const [c0, c1] = r.col, n = IS_TOUCH ? 45 : 80;
+  const [c0, c1] = r.col, n = QUALITY.fw;
   for (let i = 0; i < n; i++) {
     tmpV.set(rand() - .5, rand() - .5, rand() - .5).normalize();
     const sp = r.kind === 1 ? 14 : rr(9, 15);

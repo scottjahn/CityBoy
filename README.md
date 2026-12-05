@@ -9,11 +9,19 @@ Pick a **location**, **terrain**, **size** and **celebration** from the start me
 - **Earth:** sea, rivers, boats (up to cruise ships and lake freighters), cars, buses, trucks, police, fire engines and ambulances, stores and balconies. Cities have an airport where airliners land and take off.
 - **Moon / Mars:** low gravity, so people bound around in big hops. The cities sit under biodomes that can be breached. Rovers replace cars.
 - **Terrain:** plains, coastal, river (with bridges), mountain, island.
+- **Navy (Earth):** maps where the "city" is a fleet of voxel warships, with crews walking the decks. Sink a ship and it lists and goes down, and the crew jump overboard and swim.
+  - **Battle fleet:** columns of battleships.
+  - **Carrier group:** an aircraft carrier with jets on deck, plus cruisers, destroyers, frigates and a submarine.
+  - **Age of sail:** navy galleons with white sails face pirate ships with black sails.
+  - **Pearl Harbor:** Battleship Row moored off Ford Island (with its airfield), plus cruisers, destroyers and a sub around the harbor, and a low-rise naval base on shore.
+  - On these maps, Size sets the number of ships: patrol, squadron, fleet or armada.
 - **Size:** farm, village (small houses with pitched roofs and a church), city, mega city (much taller buildings and supertall towers).
 - **Celebration:** Christmas (snow, lights, a giant tree, Santa's sleigh), Halloween (a giant jack-o'-lantern, pumpkins, bats), New Year (fireworks). The default follows the calendar.
 - A full **day / night cycle** with lit windows, street lamps and headlights. Use the 🌗 button or `O` to choose cycle, always day, or always night.
 
-You can also link straight to a city with `?loc=mars&type=mountain&size=village&fest=halloween`.
+**Graphics** (in the start menu) is Auto by default. Auto spots slower devices (such as Amazon Fire tablets, older phones and weak GPUs) and switches to Low: lower resolution, no shadows, fewer people, cars, particles and lights. While you play, it also lowers the render resolution if the frame rate drops, and raises it again when there is headroom. You can force Low, Medium or High instead. Add `?fps` to the URL to show a frame-rate readout.
+
+You can also link straight to a city with `?loc=mars&type=mountain&size=village&fest=halloween` (or `?type=harbor`, `?type=fleet`, `?type=carrier`, `?type=sail`; add `&q=low` to force a graphics tier).
 
 ## Tools
 Missiles · Bomber · Tank · **Apache** (fly it yourself) · Plane crash · Earthquake · Tornado · Tsunami · Flood · Fire · Lightning storm · Meteor shower · Nuke · Infinity Worm · **Orbital laser** (hold to burn) · **Giant pet** (kitten, puppy or bunny) · Boeing 747 · UFO · Black hole · Volcano · Sinkhole · Rogue wave · Iceberg

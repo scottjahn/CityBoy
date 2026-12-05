@@ -1,7 +1,7 @@
 // CityBoy — people: pedestrians, shoppers, balcony-sitters, evacuees heading for high ground, swimmers, ragdolls.
 'use strict';
 
-const P_MAX = IS_TOUCH ? 3200 : 4200;
+const P_MAX = QUALITY.pMax;
 const pX = new Float32Array(P_MAX), pY = new Float32Array(P_MAX), pZ = new Float32Array(P_MAX);
 const pVX = new Float32Array(P_MAX), pVY = new Float32Array(P_MAX), pVZ = new Float32Array(P_MAX);
 const pDir = new Float32Array(P_MAX), pT = new Float32Array(P_MAX), pSpin = new Float32Array(P_MAX);
@@ -27,11 +27,16 @@ const isWalker = s => s === 1 || s === 2 || s === 7 || s === 8;
 
 function blockedXZ(x, z, ox, oz) {
   if (x < -HALF + 0.3 || x > HALF - 0.3 || z < -HALF + 0.3 || z > HALF - 0.3) return true;
-  const th = terrainH(x, z);
-  const gx = Math.floor(x + HALF), gz = Math.floor(z + HALF), gy = Math.floor(th + 0.15);
+  const gx = Math.floor(x + HALF), gz = Math.floor(z + HALF), dk = DECK[gz * MAP + gx];
+  const th = dk ? Math.max(dk, terrainH(x, z)) : terrainH(x, z), gy = Math.floor(th + 0.15);
   if (gy >= 0 && gy < MAXH && occ[OI(gx, gy, gz)] > 0) return true;
   if (waterSurf(x, z) > th + 0.25) return true;
-  if (ox !== undefined) { const step = Math.hypot(x - ox, z - oz) + 1e-4; if (Math.abs(th - terrainH(ox, oz)) / step > 2.2) return true; }
+  if (ox !== undefined) {
+    const ok = DECK[Math.floor(oz + HALF) * MAP + Math.floor(ox + HALF)];
+    const oh = ok ? Math.max(ok, terrainH(ox, oz)) : terrainH(ox, oz);
+    if (dk || ok) { if (Math.abs(th - oh) > 1.05) return true; }   // on deck: one step up or down at most
+    else { const step = Math.hypot(x - ox, z - oz) + 1e-4; if (Math.abs(th - oh) / step > 2.2) return true; }
+  }
   if (PLANET.domes && !domeAt(x, z, 0.93)) return true;
   if (AIRPORT && inAirport(x, z)) return true;
   return false;
@@ -44,7 +49,8 @@ function spawnPerson(x, z, st, dir) {
   }
   pX[i] = x; pZ[i] = z; pY[i] = groundAt(x, z); pVX[i] = pVY[i] = pVZ[i] = 0; pDir[i] = dir; pT[i] = rr(2, 6); pSt[i] = st; pDoom[i] = 0; pSpin[i] = 0;
   pBal[i] = -1; pGoal[i] = -1;
-  personMesh.setColorAt(i, tmpC.setHex(PLANET.domes && rand() < 0.4 ? pickOne(SUITS) : pickOne(SHIRTS))); personColorDirty = true;
+  const crew = NAVY ? crewColor(x, z) : -1;
+  personMesh.setColorAt(i, tmpC.setHex(crew >= 0 ? crew : PLANET.domes && rand() < 0.4 ? pickOne(SUITS) : pickOne(SHIRTS))); personColorDirty = true;
   return i;
 }
 function freeBalcony(i) { if (pBal[i] >= 0) { if (attPerson[pBal[i]] === i) attPerson[pBal[i]] = -1; pBal[i] = -1; } }
@@ -373,7 +379,9 @@ function updateEvac(dt) {
 }
 // initial pedestrians (called from main.js once every system is loaded)
 function spawnInitialPeople() {
-  const N = Math.round((PLANET.domes ? 520 : 1150) * SZ.peds);
+  if (NAVY) spawnCrews();
+  if (OPEN_SEA) return;
+  const N = Math.round((PLANET.domes ? 520 : 1150) * SZ.peds * QUALITY.people);
   for (let n = 0, tries = 0; n < N && tries < N * 20; tries++) {
     const x = rr(-CITY / 2, CITY / 2), z = rr(-CITY / 2, CITY / 2);
     if (blockedXZ(x, z)) continue;

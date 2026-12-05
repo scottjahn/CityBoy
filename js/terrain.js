@@ -70,6 +70,7 @@ function terrainRaw(x, z) {
       } else h = Math.max(-9, 1.2 + d * 0.42);
       break;
     }
+    case 'fleet': case 'carrier': case 'sail': case 'harbor': h = navyTerrain(x, z); break;
     default: h = 1.5;
   }
   if (LOC === 'moon') {
@@ -111,7 +112,7 @@ const rawAt = (x, z) => (Math.abs(x) < HALF && Math.abs(z) < HALF) ? hvRaw[Math.
 // ---------------------------------------------------------------------------
 //  Ground canvas (terrain colors, roads, parks) — also receives scorch marks, cracks, furrows
 // ---------------------------------------------------------------------------
-const GTEX = IS_TOUCH ? 2048 : 3072, PX = GTEX / MAP;
+const GTEX = QUALITY.gtex, PX = GTEX / MAP;
 const gcan = document.createElement('canvas'); gcan.width = gcan.height = GTEX;
 const gctx = gcan.getContext('2d');
 const gpt = v => (v + HALF) * PX;

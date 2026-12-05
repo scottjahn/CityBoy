@@ -16,6 +16,10 @@ const CITY_TYPES = {
   river:    { name: 'River',    icon: '🌉', alt: { moon: 'Rille canyon', mars: 'Canyon' },  desc: 'A river through town, with bridges' },
   mountain: { name: 'Mountain', icon: '⛰️', alt: { moon: 'Highlands', mars: 'Highlands' },  desc: 'Valley town ringed by peaks' },
   island:   { name: 'Island',   icon: '🏝️', alt: { moon: 'Mesa', mars: 'Mesa' },           desc: 'Surrounded by sea on all sides' },
+  fleet:    { name: 'Battle fleet',  icon: '⚓', navy: true, alt: {}, desc: 'Battleships at sea, sailors on deck' },
+  carrier:  { name: 'Carrier group', icon: '🛩️', navy: true, alt: {}, desc: 'Aircraft carrier, cruisers, destroyers, a sub' },
+  sail:     { name: 'Age of sail',   icon: '🏴‍☠️', navy: true, alt: {}, desc: 'Navy galleons vs. pirate ships' },
+  harbor:   { name: 'Pearl Harbor',  icon: '🌺', navy: true, alt: {}, desc: 'Battleship Row, Ford Island, the naval base' },
 };
 const CITY_SIZES = {
   farm:    { name: 'Farm',      icon: '🚜', desc: 'Fields, barns, silos and cows',     alt: 'Greenhouse farm' },
@@ -45,6 +49,7 @@ const SETTINGS = (() => {
   let size = q.get('size') || s.size || 'town', fest = q.get('fest') || s.fest || seasonFest();
   if (!LOCATIONS[loc]) loc = 'earth';
   if (!CITY_TYPES[type]) type = 'coastal';
+  if (CITY_TYPES[type].navy) loc = 'earth';   // navy maps need an ocean
   if (!CITY_SIZES[size]) size = 'town';
   if (!FESTS[fest]) fest = 'none';
   return { loc, type, size, fest };
@@ -53,7 +58,7 @@ function saveSettings(loc, type, size, fest) {
   try { localStorage.setItem('cityboy.settings', JSON.stringify({ loc, type, size, fest })); } catch (e) { }
 }
 const LOC = SETTINGS.loc, TYPE = SETTINGS.type, SIZE = SETTINGS.size, FEST = SETTINGS.fest, PLANET = LOCATIONS[LOC];
-const typeName = () => (PLANET.water ? CITY_TYPES[TYPE].name : CITY_TYPES[TYPE].alt[LOC]);
+const typeName = () => (PLANET.water || !CITY_TYPES[TYPE].alt[LOC] ? CITY_TYPES[TYPE].name : CITY_TYPES[TYPE].alt[LOC]);
 const sizeName = () => (PLANET.domes ? CITY_SIZES[SIZE].alt : CITY_SIZES[SIZE].name);
 // per-size knobs: building height multiplier, how much of the grid is built up, traffic & pedestrians
 const SZ = {
@@ -76,6 +81,42 @@ const HAS_WATER = PLANET.water;
 const WL = HAS_WATER ? 0 : -1e9;                   // still-water level (sea, rivers, lakes)
 const LAND = 0.9;                                  // terrain at or above this is dry, buildable land
 const IS_TOUCH = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || /[?&]touch\b/.test(location.search);
+
+// ---------------------------------------------------------------------------
+//  Graphics quality: detect the device (or use the player's choice) and scale effects to suit.
+//  Low = budget tablets such as Amazon Fire; medium = phones/tablets; high = desktops.
+// ---------------------------------------------------------------------------
+const QUALITY_TIERS = {
+  low:    { name: 'Low',    pr: 1,   prMin: 0.6, aa: false, shadow: 0,    soft: false, people: 0.45, cars: 0.55, pMax: 1600, dMax: 2500, fire: 900,  smoke: 1300, fireMax: 45,  gtex: 1024, dynSeg: 64,  dynT: 0.1,  rain: 300,  snow: 400,  fw: 24, lights: 700,  groundUp: 0.5,  flashes: 1, stars: 400, pools: false },
+  medium: { name: 'Medium', pr: 1.5, prMin: 0.8, aa: false, shadow: 2048, soft: true,  people: 1,    cars: 1,    pMax: 3200, dMax: 6000, fire: 2200, smoke: 3200, fireMax: 90,  gtex: 2048, dynSeg: 110, dynT: 0.06, rain: 700,  snow: 900,  fw: 45, lights: 2600, groundUp: 0.3,  flashes: 4, stars: 900, pools: true },
+  high:   { name: 'High',   pr: 2,   prMin: 1,   aa: true,  shadow: 4096, soft: true,  people: 1,    cars: 1,    pMax: 4200, dMax: 9000, fire: 3200, smoke: 5000, fireMax: 150, gtex: 3072, dynSeg: 150, dynT: 0.03, rain: 1400, snow: 1800, fw: 80, lights: 5200, groundUp: 0.15, flashes: 4, stars: 900, pools: true },
+};
+let detectedTier = null;
+function detectTier() { return detectedTier || (detectedTier = detectTierNow()); }
+function detectTierNow() {
+  const ua = navigator.userAgent || '';
+  // Amazon Fire tablets (Silk browser / KF.. model codes) and other budget hardware
+  if (/Silk|\bKF[A-Z]{2,6}\b|Kindle/i.test(ua)) return 'low';
+  const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4;
+  if (cores <= 4 || mem <= 3) return 'low';
+  let gpu = '';
+  try {
+    const c = document.createElement('canvas').getContext('webgl');
+    const ext = c && c.getExtension('WEBGL_debug_renderer_info');
+    gpu = ext ? String(c.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+    const lose = c && c.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext();
+  } catch (e) { }
+  if (/Mali-(4|T|G3|G5[0-7]|G7[0-6])|Adreno \(TM\) [3-5]\d\d|Adreno \(TM\) 6[0-2]\d|PowerVR|SwiftShader|llvmpipe/i.test(gpu)) return 'low';
+  return IS_TOUCH ? 'medium' : 'high';
+}
+const QUALITY = (() => {
+  let pick = new URLSearchParams(location.search).get('q');
+  if (!pick) try { pick = localStorage.getItem('cityboy.quality'); } catch (e) { }
+  if (!QUALITY_TIERS[pick]) pick = 'auto';
+  const tier = pick === 'auto' ? detectTier() : pick;
+  return Object.assign({ pick, tier }, QUALITY_TIERS[tier]);
+})();
+const LOWQ = QUALITY.tier === 'low';
 
 const rand = Math.random;
 const rr = (a, b) => a + Math.random() * (b - a);
@@ -118,11 +159,13 @@ let time = 0;
 // ---------------------------------------------------------------------------
 //  Renderer / scene / camera
 // ---------------------------------------------------------------------------
-const renderer = new THREE.WebGLRenderer({ antialias: !IS_TOUCH, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, IS_TOUCH ? 1.5 : 2));
+const renderer = new THREE.WebGLRenderer({ antialias: QUALITY.aa, powerPreference: 'high-performance' });
+const PR_CAP = Math.min(devicePixelRatio || 1, QUALITY.pr);
+let pixelRatio = PR_CAP;
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = QUALITY.shadow > 0;
+renderer.shadowMap.type = QUALITY.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.domElement.id = 'game';
@@ -159,8 +202,8 @@ const hemiLight = new THREE.HemisphereLight(PLANET.hemiSky, PLANET.hemiGround, P
 scene.add(hemiLight);
 const sun = new THREE.DirectionalLight(PLANET.sunCol, PLANET.sun);
 sun.position.set(70, 120, 30);
-sun.castShadow = true;
-sun.shadow.mapSize.set(IS_TOUCH ? 2048 : 4096, IS_TOUCH ? 2048 : 4096);
+sun.castShadow = QUALITY.shadow > 0;
+sun.shadow.mapSize.set(QUALITY.shadow || 512, QUALITY.shadow || 512);
 Object.assign(sun.shadow.camera, { left: -120, right: 120, top: 120, bottom: -120, near: 10, far: 500 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.05;
@@ -168,7 +211,7 @@ scene.add(sun, sun.target);
 const BASE_LIGHT = { hemi: PLANET.hemi, sun: PLANET.sun };
 
 const flashLights = [];
-for (let i = 0; i < 4; i++) {
+for (let i = 0; i < QUALITY.flashes; i++) {
   const l = new THREE.PointLight(0xff9a4a, 0, 50, 1.2);
   scene.add(l); flashLights.push({ l, t: 0, peak: 0 });
 }

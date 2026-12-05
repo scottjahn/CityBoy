@@ -48,7 +48,7 @@ function nextEdge(node, cameFrom) {
 //  One shared body + dark-parts mesh (scaled per kind) plus optional extras (light bar, taxi sign,
 //  ladder, tractor wheels) and head / tail lights that glow at night.
 // ---------------------------------------------------------------------------
-const C_MAX = Math.round((PLANET.domes ? 30 : 100) * SZ.cars) + 18;
+const C_MAX = Math.round((PLANET.domes ? 30 : 100) * SZ.cars * QUALITY.cars) + 18;
 const carBodyGeo = mergeGeometries([new THREE.BoxGeometry(1, 0.42, 2).translate(0, 0.38, 0), new THREE.BoxGeometry(0.88, 0.06, 0.92).translate(0, 0.95, -0.12)]);
 const carDarkGeo = mergeGeometries([
   new THREE.BoxGeometry(0.84, 0.34, 1.0).translate(0, 0.76, -0.1),
@@ -138,7 +138,7 @@ function removeCar(c) {
 function initTraffic() {
   const open = EDGES.filter(e => edgeOpen(e));
   if (!open.length) return;
-  const N = Math.round((PLANET.domes ? 22 : 80) * SZ.cars);
+  const N = Math.round((PLANET.domes ? 22 : 80) * SZ.cars * QUALITY.cars);
   for (let n = 0; n < N; n++) {
     const e = pickOne(open), from = rand() < 0.5 ? e.a : e.b;
     spawnCar(e, from, rr(3, e.len - 3));
@@ -333,7 +333,8 @@ function spawnBoat(kind, x, z) {
 function initBoats() {
   if (!HAS_WATER) return;
   const big = TYPE === 'coastal' || TYPE === 'island';
-  const plan = big ? ['cruise', 'laker', 'cargo', 'cargo', 'ferry', 'ferry', 'sail', 'sail', 'sail', 'sail', 'speed', 'speed', 'speed', 'speed', 'speed']
+  const plan = NAVY ? (TYPE === 'sail' ? ['sail', 'sail', 'sail', 'sail'] : TYPE === 'harbor' ? ['speed', 'speed', 'ferry', 'speed', 'sail'] : ['speed', 'speed', 'speed', 'speed', 'speed', 'speed'])
+    : big ? ['cruise', 'laker', 'cargo', 'cargo', 'ferry', 'ferry', 'sail', 'sail', 'sail', 'sail', 'speed', 'speed', 'speed', 'speed', 'speed']
     : TYPE === 'river' ? ['laker', 'speed', 'speed', 'sail', 'sail', 'speed', 'sail', 'speed'] : ['sail', 'speed', 'sail', 'speed'];
   for (const kind of plan) {
     const need = Math.min(4.5, BOAT_KINDS[kind].len * 0.4 + 1.2);
