@@ -1,6 +1,7 @@
 // CityBoy — World War II scenarios that run during play.
 // D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
 // Paratroopers jump from transport planes and float down behind the bunker line.
+// Gliders are towed in behind the transports, cast off, land on a clear strip inland and unload a squad.
 // The Blitz: London at night — bomber raids, searchlights, barrage balloons and flak.
 // (Midway's air strikes live with the carrier jets in extras.js; the WW2 maps themselves are built in fleet.js.)
 'use strict';
@@ -138,24 +139,145 @@ function makeChute() {
   g.userData.canopy = c; g.userData.lines = l;
   return g;
 }
+function addTransport(x, y, z, jumpers) {
+  const g = makeTransport(); scene.add(g);
+  const T = { g, pos: new THREE.Vector3(x, y, z), rad: 6, hp: 18, jumpers, jumpT: 0, dropX: rr(-8, 20), glider: null };
+  T.hit = p => {
+    T.hp -= p;
+    if (T.hp <= 0 && transports.includes(T)) {
+      transports.splice(transports.indexOf(T), 1); unregisterAircraft(T);
+      if (T.glider) releaseGlider(T.glider);
+      addFaller(g, T.pos.clone(), new THREE.Vector3(18, -4, 0), 5, 6, null);
+      toast('🔥 Transport plane shot down!', 'transdown', 2);
+    }
+  };
+  registerAircraft(T); transports.push(T);
+  return T;
+}
+let waveN = 0;
 function startParaWave() {
+  // every other wave tows gliders instead of dropping paratroopers
+  if (++waveN % 2 === 0 && startGliderWave()) return;
   const n = LOWQ ? 2 : 3, z0 = rr(-35, 35), alt = Math.max(TOPY + 10, 44);
-  for (let k = 0; k < n; k++) {
-    const g = makeTransport(); scene.add(g);
-    const z = z0 + (k - (n - 1) / 2) * 16;
-    const T = { g, pos: new THREE.Vector3(-175 - Math.abs(k - (n - 1) / 2) * 12, alt + rr(-2, 2), z), rad: 6, hp: 18,
-      jumpers: LOWQ ? 4 : 6, jumpT: 0, dropX: rr(-8, 20) };
-    T.hit = p => {
-      T.hp -= p;
-      if (T.hp <= 0 && transports.includes(T)) {
-        transports.splice(transports.indexOf(T), 1); unregisterAircraft(T);
-        addFaller(g, T.pos.clone(), new THREE.Vector3(18, -4, 0), 5, 6, null);
-        toast('🔥 Transport plane shot down!', 'transdown', 2);
-      }
-    };
-    registerAircraft(T); transports.push(T);
-  }
+  for (let k = 0; k < n; k++) addTransport(-175 - Math.abs(k - (n - 1) / 2) * 12, alt + rr(-2, 2), z0 + (k - (n - 1) / 2) * 16, LOWQ ? 4 : 6);
   toast('🪂 Paratroopers inbound!', 'para', 4);
+}
+
+// Gliders: towed in behind the transports, cast off, glide down onto an open field
+// inland, skid to a stop and unload a squad.
+const gliders = [];
+const GLIDE_SKID = 14;   // length of clear ground a glider needs to stop
+function makeGlider() {
+  const g = new THREE.Group(), od = lam(0x5a5f3c), dk = lam(0x34372a), wh = lam(0xe8e8e0), bk = lam(0x1a1a1a);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.6, 10), od); g.add(body);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 6), od); nose.scale.set(0.95, 0.95, 1.3); nose.position.z = 5; g.add(nose);
+  const win = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.5, 0.8), dk); win.position.set(0, 0.45, 5.1); g.add(win);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(18, 0.2, 2.2), od); wing.position.set(0, 0.85, 1.2); g.add(wing);
+  // invasion stripes round the tail boom and across each wing
+  for (let n = 0; n < 5; n++) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(1.52, 1.62, 0.5), n % 2 ? bk : wh); band.position.z = -2 - n * 0.5; g.add(band);
+    for (const s of [-1, 1]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 2.22), n % 2 ? bk : wh); st.position.set(s * (3 + n * 0.55), 0.85, 1.2); g.add(st); }
+  }
+  const stab = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.16, 1.3), od); stab.position.set(0, 0.5, -4.6); g.add(stab);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.2, 1.6), od); fin.position.set(0, 1.6, -4.6); g.add(fin);
+  return shadowAll(g);
+}
+// a clear landing strip running inland (+x): no buildings, no water, fairly level
+function glidePathY(rx, ry, x0, gy, x) { const f = clamp((x - rx) / Math.max(1, x0 - rx), 0, 1); return lerp(ry, gy + 0.9, (1 - Math.cos(f * Math.PI)) / 2); }
+function gliderStrip(usedZ, alt) {
+  for (let tries = 0; tries < 60; tries++) {
+    const z = rr(-HALF + 10, HALF - 10), x0 = rr(coastX(z) + 18, HALF - GLIDE_SKID - 6);
+    if (usedZ.some(u => Math.abs(u - z) < 10)) continue;
+    const g0 = groundAt(x0, z);
+    let ok = true;
+    for (let x = x0 - 6; x <= x0 + GLIDE_SKID + 2 && ok; x += 1) for (const dz of [-1.2, 0, 1.2]) {
+      const gy = groundAt(x, z + dz);
+      if (Math.abs(gy - g0) > 1.2 || cellAt(x, gy + 0.5, z + dz) >= 0 || cellAt(x, gy + 1.5, z + dz) >= 0 || waterSurf(x, z + dz) > gy + 0.2) { ok = false; break; }
+    }
+    // and nothing in the way on the glide in (bunkers, ships, houses), with a little margin
+    const rx = x0 - (alt - g0) * 2.6;
+    for (let x = rx; x < x0 && ok; x += 1) {
+      const y = glidePathY(rx, alt, x0, g0, x);
+      for (const dy of [0.5, -0.8, -2]) if (cellAt(x + 5.5, y + dy, z) >= 0 || cellAt(x + 5.5, y + dy, z + 2) >= 0 || cellAt(x + 5.5, y + dy, z - 2) >= 0) { ok = false; break; }
+    }
+    if (ok) return { x0, z, gy: g0 };
+  }
+  return null;
+}
+function startGliderWave() {
+  const n = LOWQ ? 1 : 2, alt = Math.max(TOPY + 10, 44), used = gliders.map(G => G.spot.z), spots = [];   // keep clear of gliders already down
+  for (let k = 0; k < n; k++) { const s = gliderStrip(used, alt); if (s) { spots.push(s); used.push(s.z); } }
+  if (!spots.length) return false;
+  spots.forEach((s, k) => {
+    const T = addTransport(-185 - k * 14, alt, s.z, 0);
+    const g = makeGlider(); scene.add(g);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x222222 }));
+    line.frustumCulled = false; scene.add(line);
+    const G = { g, line, tug: T, spot: s, st: 'tow', pos: T.pos.clone(), rad: 5, v: 22, t: 0 };
+    // cast off a few hundred metres short of the field
+    G.relX = s.x0 - (alt - s.gy) * 2.6;   // matches the path gliderStrip checked
+    G.hit = () => crashGlider(G);
+    T.glider = G; registerAircraft(G); gliders.push(G);
+  });
+  toast('🛩️ Gliders inbound!', 'gliders', 4);
+  return true;
+}
+function releaseGlider(G) {
+  if (G.st !== 'tow') return;
+  G.st = 'glide'; G.tug.glider = null; G.tug = null;
+  scene.remove(G.line);
+  G.rx = G.pos.x; G.ry = G.pos.y;
+  // a glider let go early (its tug shot down) steepens its approach to make the same field
+  G.v = 18;
+}
+function crashGlider(G) {
+  if (G.st === 'crash' || G.st === 'down') return;
+  if (G.tug) { G.tug.glider = null; scene.remove(G.line); }
+  G.st = 'crash'; unregisterAircraft(G);
+  const k = gliders.indexOf(G); if (k >= 0) gliders.splice(k, 1);
+  addFaller(G.g, G.pos.clone(), new THREE.Vector3(G.v * 0.8, -3, 0), 4, 5, null);
+  toast('💥 A glider went down!', 'glidercrash', 2);
+}
+function updateGliders(dt) {
+  for (let k = gliders.length - 1; k >= 0; k--) {
+    const G = gliders[k], S = G.spot;
+    G.t += dt;
+    if (G.st === 'tow') {
+      G.pos.set(G.tug.pos.x - 16, G.tug.pos.y - 1.5, G.tug.pos.z);
+      const p = G.line.geometry.attributes.position;
+      p.setXYZ(0, G.tug.pos.x - 5.5, G.tug.pos.y - 0.2, G.tug.pos.z); p.setXYZ(1, G.pos.x + 5.5, G.pos.y, G.pos.z); p.needsUpdate = true;
+      if (G.pos.x >= G.relX) { releaseGlider(G); toast('🛩️ The gliders have cast off!', 'glidrel', 3); }
+    } else if (G.st === 'glide') {
+      G.pos.x += G.v * dt;
+      const f = clamp((G.pos.x - G.rx) / Math.max(1, S.x0 - G.rx), 0, 1);
+      // hold height over the sea and the ships, then sink steadily onto the field
+      G.pos.y = glidePathY(G.rx, G.ry, S.x0, S.gy, G.pos.x);
+      // anything in the way on the approach (the town has grown, a building fell across the strip)
+      if (cellAt(G.pos.x + 5.5, G.pos.y, G.pos.z) >= 0 || cellAt(G.pos.x + 5.5, G.pos.y - 0.8, G.pos.z) >= 0) {
+        explode(G.pos.x + 4, G.pos.y, G.pos.z, 2.5, 8, { fire: true }); crashGlider(G); continue;
+      }
+      if (f >= 1) { G.st = 'skid'; unregisterAircraft(G); }
+    } else if (G.st === 'skid') {
+      G.v = Math.max(0, G.v - dt * 13);
+      G.pos.x += G.v * dt; G.pos.y = lerp(G.pos.y, groundAt(G.pos.x, G.pos.z) + 0.9, Math.min(1, dt * 8));
+      if (rand() < dt * 18) smoke(G.pos.x - 3 + rr(-1, 1), G.pos.y - 0.6, G.pos.z + rr(-1.5, 1.5), rr(-1, 0), rr(0.5, 1.5), rr(-1, 1), rr(1, 1.8), 0.6, 1.8, DUST[0], DUST[1], 0.45);
+      const pi = personNear(G.pos.x + 4, G.pos.z, 1.5); if (pi >= 0) killPerson(pi, 3, 2, 0);
+      if (G.v <= 0) {
+        G.st = 'down'; G.t = 0; G.n = LOWQ ? 4 : 7;
+        toast('🛩️ Glider down — troops deploying!', 'gliderdown', 3);
+      }
+    } else if (G.st === 'down') {
+      // the squad piles out of the side door
+      if (G.n > 0 && G.t > 0.8 && rand() < dt * 5) {
+        const L = paraLanding(G.pos.x - 1, G.pos.z + (rand() < 0.5 ? 2 : -2));
+        if (L) soldierUp(spawnPerson(L[0], L[1], 1, rr(0, 6.28)));
+        G.n--;
+      }
+      if (G.t > 60) { scene.remove(G.g); gliders.splice(k, 1); continue; }
+    }
+    const pitch = G.st === 'glide' ? 0.08 : 0;
+    G.g.position.copy(G.pos); G.g.rotation.set(pitch, Math.PI / 2, 0, 'YXZ');
+  }
 }
 function paraLanding(x, z) {
   // come down in the street rather than inside a building
@@ -182,6 +304,7 @@ function updateParatroopers(dt) {
     }
     if (T.pos.x > HALF + 90) { scene.remove(T.g); unregisterAircraft(T); transports.splice(k, 1); }
   }
+  updateGliders(dt);
   for (let k = chutes.length - 1; k >= 0; k--) {
     const C = chutes[k], g = C.g;
     C.t += dt;
