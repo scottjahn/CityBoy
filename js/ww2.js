@@ -1,5 +1,6 @@
 // CityBoy — World War II scenarios that run during play.
 // D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
+// Paratroopers jump from transport planes and float down behind the bunker line.
 // The Blitz: London at night — bomber raids, searchlights, barrage balloons and flak.
 // (Midway's air strikes live with the carrier jets in extras.js; the WW2 maps themselves are built in fleet.js.)
 'use strict';
@@ -105,6 +106,100 @@ function beachTankTarget(t) {
   for (let n = 0; n < 20; n++) { const c = pickOne(best.cells); if (alive[c]) { t.tcell = c; t.mode = 'shell'; t.burst = 0; return true; } }
   return false;
 }
+// Paratroopers: waves of twin-engine transports come in off the sea and drop sticks of
+// paratroopers behind the bunker line; they float down and join the push on foot.
+const transports = [], chutes = [];
+let paraT = 8, paraToast = false;
+function makeTransport() {
+  const g = new THREE.Group(), od = lam(0x4f5634), dk = lam(0x2b2e22), wh = lam(0xe8e8e0), bk = lam(0x1a1a1a);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.55, 11, 10), od); body.rotation.x = Math.PI / 2; g.add(body);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.9, 10, 8), od); nose.scale.z = 1.4; nose.position.z = 5.5; g.add(nose);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(17, 0.22, 2.2), od); wing.position.set(0, -0.4, 1.2); g.add(wing);
+  // black-and-white invasion stripes on each wing
+  for (const s of [-1, 1]) for (let n = 0; n < 5; n++) {
+    const st = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.24, 2.22), n % 2 ? bk : wh); st.position.set(s * (3.2 + n * 0.55), -0.4, 1.2); g.add(st);
+  }
+  for (const x of [-3, 3]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.45, 2.4, 10), dk); e.rotation.x = Math.PI / 2; e.position.set(x, -0.3, 2.2); g.add(e); }
+  const stab = new THREE.Mesh(new THREE.BoxGeometry(6, 0.18, 1.4), od); stab.position.set(0, 0.2, -5.2); g.add(stab);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.4, 1.8), od); fin.position.set(0, 1.3, -5.2); g.add(fin);
+  return shadowAll(g);
+}
+let chuteGeo = null, chuteMats = null;
+function makeChute() {
+  if (!chuteGeo) {
+    chuteGeo = { canopy: new THREE.SphereGeometry(1.3, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), body: new THREE.BoxGeometry(0.32, 0.85, 0.24),
+      line: new THREE.BufferGeometry().setFromPoints([-1, 1].flatMap(s => [new THREE.Vector3(s * 1.2, 1.9, 0), new THREE.Vector3(0, 0.45, 0)])) };
+    chuteMats = { canopy: [lam(0xdcd8c8), lam(0x8d9470)], body: lam(0x4b5320), line: new THREE.LineBasicMaterial({ color: 0x555555 }) };
+  }
+  const g = new THREE.Group();
+  const c = new THREE.Mesh(chuteGeo.canopy, pickOne(chuteMats.canopy)); c.position.y = 2; c.scale.set(1, 0.8, 1); c.visible = false; g.add(c);
+  g.add(new THREE.Mesh(chuteGeo.body, chuteMats.body));
+  const l = new THREE.LineSegments(chuteGeo.line, chuteMats.line); l.visible = false; g.add(l);
+  g.userData.canopy = c; g.userData.lines = l;
+  return g;
+}
+function startParaWave() {
+  const n = LOWQ ? 2 : 3, z0 = rr(-35, 35), alt = Math.max(TOPY + 10, 44);
+  for (let k = 0; k < n; k++) {
+    const g = makeTransport(); scene.add(g);
+    const z = z0 + (k - (n - 1) / 2) * 16;
+    const T = { g, pos: new THREE.Vector3(-175 - Math.abs(k - (n - 1) / 2) * 12, alt + rr(-2, 2), z), rad: 6, hp: 18,
+      jumpers: LOWQ ? 4 : 6, jumpT: 0, dropX: rr(-8, 20) };
+    T.hit = p => {
+      T.hp -= p;
+      if (T.hp <= 0 && transports.includes(T)) {
+        transports.splice(transports.indexOf(T), 1); unregisterAircraft(T);
+        addFaller(g, T.pos.clone(), new THREE.Vector3(18, -4, 0), 5, 6, null);
+        toast('🔥 Transport plane shot down!', 'transdown', 2);
+      }
+    };
+    registerAircraft(T); transports.push(T);
+  }
+  toast('🪂 Paratroopers inbound!', 'para', 4);
+}
+function paraLanding(x, z) {
+  // come down in the street rather than inside a building
+  for (let r = 0; r <= 6; r += 1.5) for (let n = 0; n < (r ? 8 : 1); n++) {
+    const a = n / 8 * 6.28, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, gy = groundAt(px, pz);
+    if (Math.abs(px) < HALF - 2 && Math.abs(pz) < HALF - 2 && cellAt(px, gy + 0.5, pz) < 0 && waterSurf(px, pz) < gy + 0.3) return [px, pz];
+  }
+  return null;
+}
+function updateParatroopers(dt) {
+  paraT -= dt;
+  if (paraT <= 0 && !transports.length) { startParaWave(); paraT = rr(30, 45); }
+  for (let k = transports.length - 1; k >= 0; k--) {
+    const T = transports[k];
+    T.pos.x += 22 * dt;
+    T.g.position.copy(T.pos); T.g.rotation.set(0, Math.PI / 2, 0);
+    // jump once over the drop zone, one man every third of a second
+    T.jumpT -= dt;
+    if (T.jumpers > 0 && T.pos.x > T.dropX && T.jumpT <= 0) {
+      T.jumpT = 0.35; T.jumpers--;
+      const g = makeChute(); g.position.set(T.pos.x - 3, T.pos.y - 1, T.pos.z + rr(-0.5, 0.5)); scene.add(g);
+      chutes.push({ g, vx: 14, vy: -2, vz: rr(-1, 1), t: 0, sway: rand() * 6 });
+      if (!paraToast) { paraToast = true; toast('🪂 The paratroopers are jumping!', 'parajump', 3); }
+    }
+    if (T.pos.x > HALF + 90) { scene.remove(T.g); unregisterAircraft(T); transports.splice(k, 1); }
+  }
+  for (let k = chutes.length - 1; k >= 0; k--) {
+    const C = chutes[k], g = C.g;
+    C.t += dt;
+    const open = C.t > 0.8;
+    if (open && !g.userData.canopy.visible) { g.userData.canopy.visible = g.userData.lines.visible = true; }
+    if (open) { C.vy += (-3.2 - C.vy) * Math.min(1, dt * 3); C.vx *= Math.exp(-dt * 1.5); }
+    else C.vy -= 14 * dt;
+    g.position.x += C.vx * dt; g.position.y += C.vy * dt; g.position.z += C.vz * dt;
+    g.rotation.z = open ? Math.sin(time * 1.6 + C.sway) * 0.12 : 0;
+    const gy = groundAt(g.position.x, g.position.z);
+    const onRoof = cellAt(g.position.x, g.position.y - 0.4, g.position.z) >= 0;
+    if (g.position.y - 0.45 <= gy || onRoof || g.position.y < WL) {
+      scene.remove(g); chutes.splice(k, 1);
+      const L = paraLanding(g.position.x, g.position.z);
+      if (L) soldierUp(spawnPerson(L[0], L[1], 1, rr(0, 6.28)));
+    }
+  }
+}
 function soldierUp(i) {
   if (i < 0) return;
   personMesh.setColorAt(i, tmpC.setHex(pickOne(OLIVE))); personColorDirty = true;
@@ -143,6 +238,7 @@ function updateDDay(dt) {
     C.g.rotation.y = Math.PI / 2;
     if (C.st !== 'land' && rand() < dt * 6) spawnFx(smokePool, C.x - 3.5, ws + 0.05, C.z + rr(-1, 1), rr(-0.5, 0.5), rr(0.2, 0.6), rr(-0.5, 0.5), rr(0.8, 1.4), 0.4, 1, 0xffffff, 0xd8eef8, 0.7, 0);
   }
+  updateParatroopers(dt);
   // soldiers push inland; walkers that strayed back toward the sea turn around
   for (let k = soldiers.length - 1; k >= 0; k--) {
     const i = soldiers[k];
