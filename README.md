@@ -16,7 +16,7 @@ Pick a **location**, **terrain**, **size** and **celebration** from the start me
   - On these maps, Size sets the number of ships: patrol, squadron, fleet or armada.
 - **World War II (Earth):**
   - **Pearl Harbor:** Battleship Row moored off Ford Island (with its airfield), plus cruisers, destroyers and a sub around the harbor, and a low-rise naval base on shore.
-  - **D-Day:** a Normandy beach with steel hedgehogs and a line of concrete bunkers, a stone village inland and battleships offshore. Landing craft keep bringing troops ashore while the bunkers fire on them and the battleships shell the bunkers. Every third craft lands a tank, which shells the bunkers from the sand, dodging their anti-tank fire, then rolls into town once the bunker line falls.
+  - **D-Day:** a Normandy beach with steel hedgehogs and a line of concrete bunkers, a stone village inland and battleships offshore. Landing craft keep bringing troops ashore while the bunkers fire on them and the battleships shell the bunkers. Every third craft lands a tank, which shells the bunkers from the sand while their anti-tank guns fire back, then rolls into town once the bunker line falls.
   - **Midway:** an American and a Japanese task force on either side of a coral atoll. Their carriers keep launching dive bombers at each other's ships, and the ships fire flak back.
   - **The Blitz:** London at night along the Thames, with barrage balloons and sweeping searchlights. Bomber formations raid every half minute, through bursts of flak.
 - **Size:** farm, village (small houses with pitched roofs and a church), city, mega city (much taller buildings and supertall towers).
