@@ -717,6 +717,7 @@ function detonateTorpedo(T) {
   for (const b of boats) if (b.st !== 2 && Math.hypot(b.x - T.x, b.z - T.z) < b.len * 0.5 + 2.5) { b.hp -= 60; if (b.hp <= 0) sinkBoat(b); }
   splash(T.x, ws, T.z, 45, 2.4); splash(T.x, ws, T.z, 25, 1.2);
   boom(1.3);
+  if (T.dd) hurtDestroyer(T.dd, 60);   // on top of the blast itself
   // a hit below the waterline floods compartments: small ships go down at once, battleships take two, carriers three
   const S = T.ship;
   if (S && !S.sunk && !S.sinkQueued) {
@@ -732,8 +733,9 @@ function updateTorpedoes(dt) {
     T.t += dt;
     // home on a moving boat; ships stay put
     if (T.tg && T.tg.boat && T.tg.boat.st !== 2) { T.tx = T.tg.boat.x; T.tz = T.tg.boat.z; }
+    if (T.tg && T.tg.dd && !T.tg.dd.dead) { T.tx = T.tg.dd.x; T.tz = T.tg.dd.z; }
     let da = Math.atan2(T.tz - T.z, T.tx - T.x) - T.a; da = Math.atan2(Math.sin(da), Math.cos(da));
-    const turn = T.tg && T.tg.boat ? 1.8 : 0.9;   // sharper homing on moving boats
+    const turn = T.tg && (T.tg.boat || T.tg.dd) ? 1.8 : 0.9;   // sharper homing on moving boats
     if (T.t > 0.3) T.a += clamp(da, -dt * turn, dt * turn);
     const steps = Math.ceil(TORP_SPEED * dt / 0.4), h = dt / steps;
     let hit = false;
@@ -744,6 +746,7 @@ function updateTorpedoes(dt) {
       if (c >= 0) { hit = true; const hb = buildings[CB[c]]; if (hb.kind === 'ship') T.ship = hb; }   // a hull (or a pier)
       else if (ws - terrainH(T.x, T.z) < 0.3 && ws - groundAt(T.x, T.z) < 0.3) hit = true;          // ran aground
       else for (const b of boats) if (b.st !== 2 && Math.hypot(b.x - T.x, b.z - T.z) < Math.max(1, b.len * 0.45)) { hit = true; break; }
+      if (!hit && T.t > 0.6) for (const D of dds) if (!D.dead && Math.hypot(D.x - T.x, D.z - T.z) < 3.5) { hit = true; T.dd = D; break; }
       if (!hit && !T.tg && Math.hypot(T.tx - T.x, T.tz - T.z) < 0.6) hit = true;                  // reached the spot
     }
     if (hit) { detonateTorpedo(T); scene.remove(T.g); torps.splice(k, 1); continue; }
@@ -783,10 +786,11 @@ const subDepth = (x, z) => waterSurf(x, z) - terrainH(x, z);
 function subTarget(S) {
   let best = null, bd = 1e9;
   for (const b of buildings) if (b.kind === 'ship' && !b.sunk && !b.sinkQueued) { const d = Math.hypot(b.cx - S.x, b.cz - S.z); if (d < bd) { bd = d; best = { ship: b }; } }
+  for (const D of dds) if (!D.dead) { const d = Math.hypot(D.x - S.x, D.z - S.z) + 8; if (d < bd) { bd = d; best = { dd: D }; } }   // a destroyer on its tail is the first worry
   if (!best) for (const b of boats) if (b.st !== 2 && Math.abs(b.x) < HALF - 4 && Math.abs(b.z) < HALF - 4) { const d = Math.hypot(b.x - S.x, b.z - S.z); if (d < bd) { bd = d; best = { boat: b }; } }
   return best;
 }
-const subTgtAlive = tg => tg && (tg.ship ? !tg.ship.sunk && !tg.ship.sinkQueued : tg.boat.st !== 2);
+const subTgtAlive = tg => tg && (tg.ship ? !tg.ship.sunk && !tg.ship.sinkQueued : tg.dd ? !tg.dd.dead : tg.boat.st !== 2);
 function spawnSub(x, z) {
   if (subDepth(x, z) < 1.5 || cellAt(x, WL + 0.3, z) >= 0) return toast('🌊 Submarines need open water', 'subwater', 1);
   if (subs.length >= 4) { const o = subs.shift(); scene.remove(o.g); }
@@ -797,14 +801,14 @@ function spawnSub(x, z) {
   splash(x, WL, z, 14, 1.2);
   toast(S.tg ? '🫧 Submarine on the hunt!' : '🫧 Submarine deployed — nothing to hunt yet', 'subspawn', 1);
 }
-const subTX = S => S.tg.ship ? S.tg.ship.cx : S.tg.boat.x, subTZ = S => S.tg.ship ? S.tg.ship.cz : S.tg.boat.z;
+const subTX = S => S.tg.ship ? S.tg.ship.cx : S.tg.dd ? S.tg.dd.x : S.tg.boat.x, subTZ = S => S.tg.ship ? S.tg.ship.cz : S.tg.dd ? S.tg.dd.z : S.tg.boat.z;
 function hitSubs(x, y, z, r, power) {
   for (const S of subs) {
     if (S.dead) continue;
     const d = Math.hypot(S.x - x, S.z - z);
     if (d > r + 4 || y - waterSurf(S.x, S.z) > r + 2) continue;
     S.hp -= power * (0.3 + 1 - d / (r + 4)) * 5;
-    if (S.hp <= 0) { S.dead = 0.01; boom(1); splash(S.x, WL, S.z, 30, 1.8); toast('💥 Submarine destroyed!', 'subdead', 1.5); stats.boats++; }
+    if (S.hp <= 0) killSub(S);
   }
 }
 function updateSubs(dt) {
@@ -845,7 +849,7 @@ function updateSubs(dt) {
     S.reload -= dt;
     if (fire && S.reload <= 0 && Math.abs(da) < 0.35) {
       const tx = subTX(S), tz = subTZ(S);
-      fireTorpedoes(S.x + Math.cos(S.h) * 8, S.z + Math.sin(S.h) * 8, tx, tz, S.tg, 2);
+      fireTorpedoes(S.x + Math.cos(S.h) * 8, S.z + Math.sin(S.h) * 8, tx, tz, S.tg, S.tg.dd ? 1 : 2);   // a single snap shot at a charging destroyer
       S.reload = rr(5, 7); S.fired = true;
       toast('🫧 Submarine fires torpedoes!', 'subfire', 4);
     }
@@ -856,6 +860,139 @@ function updateSubs(dt) {
     S.g.rotation.y = Math.PI / 2 - S.h;
     S.vx = Math.cos(S.h) * speed; S.vz = Math.sin(S.h) * speed;
     if (speed > 1 && rand() < dt * 8) spawnFx(smokePool, S.x + Math.cos(S.h) * 2, ws + 0.05, S.z + Math.sin(S.h) * 2, rr(-0.5, 0.5), rr(0.2, 0.6), rr(-0.5, 0.5), rr(1, 1.8), 0.4, 1.1, 0xffffff, 0xd8eef8, 0.7, 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Depth charges: barrels that splash in, sink, and blow up underwater with a tall white column.
+//  Rolled off a destroyer's stern or thrown from the K-guns of warships a sub creeps up on.
+// ---------------------------------------------------------------------------
+const charges = [];
+const chargeGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.7, 8), chargeMat = lam(0x2f3338);
+function dropCharge(x, y, z, vx, vy, vz) {
+  if (charges.length >= 40) { const o = charges.shift(); scene.remove(o.m); }
+  const m = new THREE.Mesh(chargeGeo, chargeMat); m.position.set(x, y, z); scene.add(m);
+  charges.push({ m, x, y, z, vx, vy, vz, wet: false, fuse: rr(0.9, 1.4), spin: rr(-4, 4) });
+}
+function updateCharges(dt) {
+  for (let k = charges.length - 1; k >= 0; k--) {
+    const C = charges[k], ws = waterSurf(C.x, C.z);
+    if (!C.wet) {
+      C.vy -= G * dt; C.x += C.vx * dt; C.y += C.vy * dt; C.z += C.vz * dt;
+      if (C.y <= ws) { C.wet = true; splash(C.x, ws, C.z, 5, 0.5); }
+    } else {
+      C.vx *= 0.9; C.vz *= 0.9; C.x += C.vx * dt; C.z += C.vz * dt; C.y -= 2.4 * dt;
+      C.fuse -= dt;
+      if (C.fuse <= 0 || C.y < terrainH(C.x, C.z) + 0.3) {
+        // underwater blast: a dome of white water, then the column
+        splash(C.x, ws, C.z, 40, 1.6); splash(C.x, ws, C.z, 18, 0.7);
+        for (let i = 0; i < 10; i++) spawnFx(smokePool, C.x + rr(-1.5, 1.5), ws, C.z + rr(-1.5, 1.5), rr(-1, 1), rr(10, 18), rr(-1, 1), rr(1.2, 2), 0.8, 2.2, 0xffffff, 0xcfe8ff, 0.5, -G * 0.6);
+        boom(0.7);
+        for (const S of subs) {
+          if (S.dead) continue;
+          const d = Math.hypot(S.x - C.x, S.z - C.z);
+          if (d < 7) { S.hp -= 75 * (1 - d / 7) + 10; S.fired = true; if (S.hp <= 0) killSub(S); }
+        }
+        scene.remove(C.m); charges.splice(k, 1); continue;
+      }
+    }
+    C.m.position.set(C.x, C.y, C.z); C.m.rotation.x += C.spin * dt; C.m.rotation.z += C.spin * 0.5 * dt;
+  }
+}
+function killSub(S) { if (S.dead) return; S.dead = 0.01; boom(1); splash(S.x, WL, S.z, 30, 1.8); toast('💥 Submarine destroyed!', 'subdead', 1.5); stats.boats++; }
+
+// ---------------------------------------------------------------------------
+//  Destroyers: fast sub hunters. Tap water to send one out; it chases any submarine, runs over it
+//  rolling depth charges off the stern and throwing more from the side K-guns, then turns for another pass.
+// ---------------------------------------------------------------------------
+const dds = [];
+const DD_SPEED = 9;
+function makeDestroyer() {
+  const g = new THREE.Group(), hull = lam(0x7d868f), dk = lam(0x4e555c), deck = lam(0x6b5a45);
+  const h = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 11), hull); h.position.y = 0.2; g.add(h);
+  const bow = new THREE.Mesh(new THREE.CylinderGeometry(0, 1.1, 3.2, 4, 1), hull); bow.rotation.set(Math.PI / 2, Math.PI / 4, 0); bow.scale.set(1, 1, 0.9); bow.position.set(0, 0.3, 7); g.add(bow);
+  const d = new THREE.Mesh(new THREE.BoxGeometry(2, 0.06, 10.6), deck); d.position.y = 0.93; g.add(d);
+  const br = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 2.2), hull); br.position.set(0, 1.6, 2.2); g.add(br);
+  const win = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.3, 0.1), dk); win.position.set(0, 2, 3.3); g.add(win);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 3, 5), dk); mast.position.set(0, 3.4, 1.8); g.add(mast);
+  const fun = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.6, 8), dk); fun.position.set(0, 1.7, -0.6); g.add(fun);
+  for (const z of [4.4, -3.2]) {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 1.1), dk); t.position.set(0, 1.2, z); g.add(t);
+    const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.3, 5), dk); gun.rotation.x = Math.PI / 2; gun.position.set(0, 1.3, z + Math.sign(z) * 0.9); g.add(gun);
+  }
+  for (const x of [-0.5, 0.5]) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 1.4), dk); r.position.set(x, 1.15, -4.7); g.add(r); }   // depth-charge racks
+  g.scale.setScalar(1.3);
+  return shadowAll(g);
+}
+function spawnDestroyer(x, z) {
+  if (subDepth(x, z) < 1.5 || cellAt(x, WL + 0.3, z) >= 0) return toast('🌊 Destroyers need open water', 'ddwater', 1);
+  if (dds.length >= 3) { const o = dds.shift(); scene.remove(o.g); }
+  const g = makeDestroyer(); scene.add(g);
+  const D = { g, x, z, h: rand() * 6.28, hp: 280, dead: 0, tg: null, run: 0, dropT: 0, pass: 0, life: 150, side: 1, kgun: 0, cx: x, cz: z };
+  dds.push(D);
+  splash(x, WL, z, 16, 1.4);
+  toast(subs.some(s => !s.dead) ? '⚓ Destroyer hunting the submarine!' : '⚓ Destroyer on patrol', 'ddspawn', 1);
+}
+function hurtDestroyer(D, dmg) {
+  if (D.dead) return;
+  D.hp -= dmg;
+  if (D.hp <= 0) { D.dead = 0.01; boom(1.2); splash(D.x, WL, D.z, 35, 2); fxExplosion(D.x, WL + 1.5, D.z, 2.5); toast('💥 Destroyer sunk!', 'dddead', 1.5); stats.boats++; }
+}
+function hitDestroyers(x, y, z, r, power) {
+  for (const D of dds) { if (D.dead) continue; const d = Math.hypot(D.x - x, D.z - z); if (d < r + 4 && y - WL < r + 4) hurtDestroyer(D, power * (1.3 - d / (r + 4)) * 4); }
+}
+function updateDestroyers(dt) {
+  for (let k = dds.length - 1; k >= 0; k--) {
+    const D = dds[k], ws = waterSurf(D.x, D.z);
+    if (D.dead) {   // list, settle, go under
+      D.dead += dt;
+      D.g.position.y -= dt * 0.7; D.g.rotation.z = Math.min(1.1, D.dead * 0.2);
+      if (rand() < 0.4) smoke(D.x, WL + 1.5, D.z, 0, 1.5, 0, rr(2, 3.5), 0.8, 2.6, 0x2b2b2b, 0x666666, 0.4);
+      if (D.dead > 9) { scene.remove(D.g); dds.splice(k, 1); }
+      continue;
+    }
+    D.life -= dt;
+    // pick the nearest live submarine
+    let S = null, bd = 1e9;
+    for (const s of subs) if (!s.dead && s.life > -2) { const d = Math.hypot(s.x - D.x, s.z - D.z); if (d < bd) { bd = d; S = s; } }
+    let want = D.h, speed = DD_SPEED * 0.5;
+    if (D.life <= 0) speed = 0;
+    else if (S) {
+      speed = DD_SPEED;
+      const lx = S.x + (S.vx || 0) * 1.2, lz = S.z + (S.vz || 0) * 1.2, dd = Math.hypot(lx - D.x, lz - D.z);
+      if (D.run > 0) { D.run -= dt; }                          // carry on straight through the pattern, then come round
+      else want = Math.atan2(lz - D.z, lx - D.x);
+      if (dd < 4 && D.run <= 0 && D.dropT <= 0) { D.run = 2.6; D.dropT = 0.01; D.pass = 5; toast('💣 Depth charges!', 'ddcharge', 2); }
+      if (D.pass > 0) {
+        D.dropT -= dt;
+        if (D.dropT <= 0) {
+          D.dropT = 0.38; D.pass--;
+          const bx = D.x - Math.cos(D.h) * 7.5, bz = D.z - Math.sin(D.h) * 7.5;
+          dropCharge(bx, WL + 1.2, bz, -Math.cos(D.h) * 2, 0, -Math.sin(D.h) * 2);
+          if (D.pass === 3) for (const s of [-1, 1]) {   // K-guns throw one out to each side
+            const px = -Math.sin(D.h) * s, pz = Math.cos(D.h) * s;
+            dropCharge(D.x + px * 1.5, WL + 1.8, D.z + pz * 1.5, px * 6 + Math.cos(D.h) * 3, 5, pz * 6 + Math.sin(D.h) * 3);
+          }
+        }
+      }
+    } else {   // patrol a loop around where it was sent
+      const a = Math.atan2(D.z - D.cz, D.x - D.cx) + 0.9;
+      want = Math.atan2(D.cz + Math.sin(a) * 18 - D.z, D.cx + Math.cos(a) * 18 - D.x);
+    }
+    let da = Math.atan2(Math.sin(want - D.h), Math.cos(want - D.h));
+    D.h += clamp(da, -dt * 0.9, dt * 0.9);
+    if (speed > 0) {
+      const ax = D.x + Math.cos(D.h) * 10, az = D.z + Math.sin(D.h) * 10;
+      const blocked = subDepth(ax, az) < 1.2 || cellAt(ax, WL + 0.5, az) >= 0 || Math.abs(ax) > HALF - 2 || Math.abs(az) > HALF - 2;
+      if (blocked) { D.h += D.side * dt * 1.8; D.run = 0; if (rand() < dt * 0.3) D.side = -D.side; }
+      else { const nx = D.x + Math.cos(D.h) * speed * dt, nz = D.z + Math.sin(D.h) * speed * dt; if (subDepth(nx, nz) > 1.2) { D.x = nx; D.z = nz; } }
+    }
+    const sink = D.life < 0 ? Math.min(3, -D.life) : 0;
+    if (D.life < -4) { scene.remove(D.g); dds.splice(k, 1); continue; }
+    D.g.position.set(D.x, ws - 0.25 + Math.sin(time * 1.6 + k) * 0.05 - sink, D.z);
+    D.g.rotation.y = Math.PI / 2 - D.h; D.g.rotation.z = -da * 0.15;   // lean into the turn
+    if (speed > 2 && rand() < dt * 14) spawnFx(smokePool, D.x - Math.cos(D.h) * 7, ws + 0.05, D.z - Math.sin(D.h) * 7, rr(-0.6, 0.6), rr(0.3, 0.8), rr(-0.6, 0.6), rr(1, 2), 0.5, 1.4, 0xffffff, 0xd8eef8, 0.7, 0);
+    if (rand() < dt * 3) smoke(D.x - Math.cos(D.h) * 0.8, ws + 4, D.z - Math.sin(D.h) * 0.8, 0, 1.2, 0, rr(1.5, 2.5), 0.4, 1.4, 0x555555, 0x999999, 0.3);
   }
 }
 
@@ -875,6 +1012,16 @@ function updateShipGuns(dt) {
       if (d < bd && s.fired) { bd = d; S = s; }
     }
     if (!S) { b.gunT = 0.5; continue; }
+    if ((b.ship === 'destroyer' || b.ship === 'frigate') && bd < 16) {   // close in: K-guns lob depth charges at it
+      b.gunT = rr(2.5, 3.5);
+      for (let n = 0; n < 3; n++) {
+        const k0 = pickOne(b.deckCols), sx = k0 % MAP + 0.5 - HALF, sz = ((k0 / MAP) | 0) + 0.5 - HALF, sy = DECK[k0] + 1;
+        const tx = S.x + rr(-3, 3), tz = S.z + rr(-3, 3), T = 1.2;
+        dropCharge(sx, sy, sz, (tx - sx) / T, (WL - sy) / T + 0.5 * G * T, (tz - sz) / T);
+      }
+      toast('💣 Depth charges!', 'ddcharge', 2);
+      continue;
+    }
     b.gunT = rr(3.5, 5.5);
     const spread = Math.max(1.5, 7 - 1.1 * (S.ranged = (S.ranged || 0) + 1));
     // fire from the deck columns nearest the sub
@@ -895,6 +1042,8 @@ function updateShipGuns(dt) {
 }
 
 function updateExtras(dt) {
+  updateCharges(dt);
+  updateDestroyers(dt);
   updateShipGuns(dt);
   updateTorpedoes(dt);
   updateSubs(dt);
@@ -916,4 +1065,6 @@ function clearExtras() {
   for (const B of bergs) scene.remove(B.g); bergs.length = 0;
   for (const T of torps) scene.remove(T.g); torps.length = 0;
   for (const S of subs) scene.remove(S.g); subs.length = 0;
+  for (const D of dds) scene.remove(D.g); dds.length = 0;
+  for (const C of charges) scene.remove(C.m); charges.length = 0;
 }
