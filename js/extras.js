@@ -656,7 +656,108 @@ function updateIcebergs(dt) {
   }
 }
 
+// ---------------------------------------------------------------------------
+//  Torpedoes: launched from far out at sea, they run just under the surface trailing a white wake
+//  and blow a hole in the waterline of whatever they hit. Tap near a ship to home in on it.
+// ---------------------------------------------------------------------------
+const torps = [];
+const TORP_SPEED = 17;
+const torpGeo = (() => {
+  const g = new THREE.Group(), body = lam(0x3a4148), tip = lam(0xb8860b);
+  const c = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 2.4, 8), body); c.rotation.x = Math.PI / 2; g.add(c);
+  const n = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), tip); n.position.z = 1.2; g.add(n);
+  const f = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.3), body); f.position.z = -1.1; g.add(f);
+  const f2 = f.clone(); f2.rotation.z = Math.PI / 2; g.add(f2);
+  return g;
+})();
+// fraction of the straight run from (sx,sz) to (x,z) that is deep enough for a torpedo
+function torpRunWater(sx, sz, x, z) {
+  let ok = 0; const N = 24;
+  for (let i = 0; i < N; i++) { const t = i / N; if (waterSurf(sx + (x - sx) * t, sz + (z - sz) * t) - terrainH(sx + (x - sx) * t, sz + (z - sz) * t) > 0.7) ok++; }
+  return ok / N;
+}
+function torpTarget(x, z) {   // a ship or boat close to the tap, if any
+  let best = null, bd = 9;
+  for (const b of boats) if (b.st !== 2) { const d = Math.hypot(b.x - x, b.z - z) - b.len * 0.4; if (d < bd) { bd = d; best = { boat: b }; } }
+  for (const b of buildings) if (b.kind === 'ship' && !b.sunk) { const d = Math.hypot(b.cx - x, b.cz - z) - 4; if (d < bd) { bd = d; best = { ship: b }; } }
+  return best;
+}
+function spawnTorpedo(x, z, spread) {
+  const tg = torpTarget(x, z);
+  if (tg) { x = tg.boat ? tg.boat.x : tg.ship.cx; z = tg.boat ? tg.boat.z : tg.ship.cz; }
+  else if (waterSurf(x, z) - terrainH(x, z) < 0.3 && cellAt(x, WL + 0.5, z) < 0) return toast('🌊 Aim at water or a ship', 'torpwater', 1);
+  // find the launch point with the clearest run of water toward the target
+  let best = null, bs = -1;
+  const a0 = rand() * 6.28;
+  for (let i = 0; i < 24; i++) {
+    const a = a0 + i / 24 * 6.28;
+    for (const R of [55, 40, 28]) {
+      const sx = x + Math.cos(a) * R, sz = z + Math.sin(a) * R;
+      if (waterSurf(sx, sz) - terrainH(sx, sz) < 1) continue;
+      const s = torpRunWater(sx, sz, x, z) + R * 0.002;
+      if (s > bs) { bs = s; best = [sx, sz]; }
+    }
+  }
+  if (!best || bs < 0.75) return toast('🌊 No open water to fire a torpedo from', 'torpwater', 1);
+  const n = spread ? 3 : 1;
+  for (let i = 0; i < n; i++) {
+    const [sx, sz] = best, a = Math.atan2(z - sz, x - sx) + (i - (n - 1) / 2) * 0.09;
+    if (torps.length >= 12) { const o = torps.shift(); scene.remove(o.g); }
+    const g = torpGeo.clone(); scene.add(g);
+    torps.push({ g, x: sx, z: sz, a, t: 0, tg, tx: x, tz: z, wake: 0 });
+    splash(sx, waterSurf(sx, sz), sz, 6, 0.6);
+  }
+  toast(spread ? '🌊 Torpedo spread away!' : '🌊 Torpedo away!', 'torp', 1);
+}
+function detonateTorpedo(T) {
+  const ws = waterSurf(T.x, T.z);
+  explode(T.x, ws + 0.4, T.z, 3.4, 18, { fire: true, noCrater: true });
+  for (const b of boats) if (b.st !== 2 && Math.hypot(b.x - T.x, b.z - T.z) < b.len * 0.5 + 2.5) { b.hp -= 60; if (b.hp <= 0) sinkBoat(b); }
+  splash(T.x, ws, T.z, 45, 2.4); splash(T.x, ws, T.z, 25, 1.2);
+  boom(1.3);
+  // a hit below the waterline floods compartments: small ships go down at once, battleships take two, carriers three
+  const S = T.ship;
+  if (S && !S.sunk && !S.sinkQueued) {
+    S.torpHits = (S.torpHits || 0) + 1;
+    const need = Math.max(1, Math.round(Math.max(S.w, S.d) / 22));
+    if (S.torpHits >= need) { S.sinkQueued = true; after(rr(1, 2), () => sinkShip(S)); toast(`🌊 ${S.shipName || 'Ship'} is going down!`, 'torpsink', 1.5); }
+    else toast(`🎯 Torpedo hit! (${S.torpHits}/${need})`, 'torphit', 0.5);
+  }
+}
+function updateTorpedoes(dt) {
+  for (let k = torps.length - 1; k >= 0; k--) {
+    const T = torps[k];
+    T.t += dt;
+    // home on a moving boat; ships stay put
+    if (T.tg && T.tg.boat && T.tg.boat.st !== 2) { T.tx = T.tg.boat.x; T.tz = T.tg.boat.z; }
+    let da = Math.atan2(T.tz - T.z, T.tx - T.x) - T.a; da = Math.atan2(Math.sin(da), Math.cos(da));
+    if (T.t > 0.3) T.a += clamp(da, -dt * 0.9, dt * 0.9);
+    const steps = Math.ceil(TORP_SPEED * dt / 0.4), h = dt / steps;
+    let hit = false;
+    for (let s = 0; s < steps && !hit; s++) {
+      T.x += Math.cos(T.a) * TORP_SPEED * h; T.z += Math.sin(T.a) * TORP_SPEED * h;
+      const ws = waterSurf(T.x, T.z);
+      const c = cellAt(T.x, ws + 0.3, T.z) >= 0 ? cellAt(T.x, ws + 0.3, T.z) : cellAt(T.x, ws - 0.6, T.z);
+      if (c >= 0) { hit = true; const hb = buildings[CB[c]]; if (hb.kind === 'ship') T.ship = hb; }   // a hull (or a pier)
+      else if (ws - terrainH(T.x, T.z) < 0.3 && ws - groundAt(T.x, T.z) < 0.3) hit = true;          // ran aground
+      else for (const b of boats) if (b.st !== 2 && Math.hypot(b.x - T.x, b.z - T.z) < Math.max(1, b.len * 0.45)) { hit = true; break; }
+      if (!hit && !T.tg && Math.hypot(T.tx - T.x, T.tz - T.z) < 0.6) hit = true;                  // reached the spot
+    }
+    if (hit) { detonateTorpedo(T); scene.remove(T.g); torps.splice(k, 1); continue; }
+    if (T.t > 14 || Math.abs(T.x) > HALF + 30 || Math.abs(T.z) > HALF + 30) { scene.remove(T.g); torps.splice(k, 1); continue; }
+    const ws = waterSurf(T.x, T.z);
+    T.g.position.set(T.x, ws - 0.35, T.z); T.g.rotation.y = Math.PI / 2 - T.a;
+    // bubbly white wake trailing behind
+    T.wake -= dt;
+    if (T.wake <= 0) {
+      T.wake = LOWQ ? 0.09 : 0.04;
+      spawnFx(smokePool, T.x - Math.cos(T.a) * 1.4, ws + 0.05, T.z - Math.sin(T.a) * 1.4, rr(-0.4, 0.4), rr(0.3, 0.9), rr(-0.4, 0.4), rr(1.2, 2), 0.35, 0.9, 0xffffff, 0xd8eef8, 0.7, 0);
+    }
+  }
+}
+
 function updateExtras(dt) {
+  updateTorpedoes(dt);
   updateLaser(dt);
   updatePets(dt);
   updateHoles(dt);
@@ -673,4 +774,5 @@ function clearExtras() {
   if (ufo) { scene.remove(ufo.m.g); if (ufo.ray) scene.remove(ufo.ray.m); unregisterAircraft(ufo.air); ufo = null; }
   for (const W of rogueWaves) scene.remove(W.m); rogueWaves.length = 0;
   for (const B of bergs) scene.remove(B.g); bergs.length = 0;
+  for (const T of torps) scene.remove(T.g); torps.length = 0;
 }

@@ -26,6 +26,7 @@ const TOOLS = [
   { id: 'sinkhole', name: 'Sinkhole', icon: '🕳', key: 'h', r: 8, hint: '<b>Sinkhole</b> — the ground opens up and swallows whatever stands on it.' },
   { id: 'wave', name: 'Rogue Wave', icon: '🌀', key: 'v', r: 3, water: true, hint: '<b>Rogue Wave</b> — tap open water: a ring-shaped wave capsizes small boats and batters ships.' },
   { id: 'iceberg', name: 'Iceberg', icon: '🧊', key: 'i', r: 5, water: true, hint: '<b>Iceberg</b> — tap open water: it drifts toward the nearest ship and sinks it.' },
+  { id: 'torpedo', name: 'Torpedo', icon: '🎯', key: 'r', r: 3.4, water: true, hint: '<b>Torpedo</b> — tap a ship or the water: a torpedo races in under the surface and blows a hole in the waterline. <b>Shift-click</b> fires a spread of three.' },
 ].filter(t => !t.water || HAS_WATER);
 let tool = 'missile';
 const toolsEl = $('tools');
@@ -36,7 +37,7 @@ for (const t of TOOLS) {
   toolsEl.appendChild(b);
 }
 const hintEl = $('hint');
-const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ], L G J U B K H V I: tools · O: time of day</span>';
+const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ], L G J U B K H V I R: tools · O: time of day</span>';
 const CONTROLS_TOUCH = '<span class="ctl">Tap: use tool · Drag: pan · Pinch: zoom · ⟲ ⟳: rotate</span>';
 let hintHideT = 0;
 function setHint(html) {
@@ -129,6 +130,7 @@ function useTool(x, y, z, shift) {
     case 'sinkhole': spawnSinkhole(x, z); break;
     case 'wave': spawnRogueWave(x, z); break;
     case 'iceberg': spawnIceberg(x, z); break;
+    case 'torpedo': spawnTorpedo(x, z, shift); break;
     case 'quake': startQuake(x, z); break;
     case 'tornado': spawnTornado(x, z); break;
     case 'tsunami': startTsunami(x, z); break;
