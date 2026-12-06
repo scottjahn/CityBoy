@@ -2,6 +2,7 @@
 // D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
 // Paratroopers jump from transport planes and float down behind the bunker line.
 // Gliders are towed in behind the transports, cast off, land on a clear strip inland and unload a squad.
+// Artillery further back shells the beach and the landing craft; the fleet fires back once it's spotted.
 // Flak guns behind the bunkers shoot at Allied planes; the warships fire flak at German fighters.
 // Fighters: Allied ones strafe the bunkers, German ones go after the transports and troops, and they dogfight.
 // The Blitz: London at night — bomber raids, searchlights, barrage balloons and flak.
@@ -407,7 +408,7 @@ function updateFighters(dt) {
         // ground attack: Allied fighters go for the bunkers, German ones for the troops on the beach
         let gx, gy, gz;
         if (F.side === 'allied') {
-          const live = [...liveBunkers(), ...liveFlak()];
+          const live = [...liveBunkers(), ...liveFlak(), ...liveGuns()];
           if (live.length) { if (!F.gnd || !live.includes(F.gnd)) F.gnd = pickOne(live); gx = F.gnd.cx; gy = F.gnd.base + 2; gz = F.gnd.cz; }
         } else if (soldiers.length) {
           if (F.gnd === undefined || !isWalker(pSt[F.gnd]) || !soldiers.includes(F.gnd)) F.gnd = pickOne(soldiers);
@@ -513,6 +514,80 @@ function updateFlakGuns(dt) {
     if (rand() < 0.06) F.hit(3);
   }
 }
+// Artillery: German field guns dug in well behind the beach lob shells onto the landing craft,
+// the tanks and the troops; once a battery gives itself away the warships shell it back.
+const batteries = [];
+function liveGuns() { return batteries.filter(G => !G.dead).map(G => G.b); }
+function initArtillery() {
+  const steel = lam(0x55583f), dk = lam(0x2a2c24), wood = lam(0x4a3c2a);
+  for (const b of GUNS) {
+    const g = new THREE.Group(); g.position.set(b.cx, b.base + 1, b.cz);
+    const yaw = new THREE.Group(); g.add(yaw);
+    for (const x of [-0.75, 0.75]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.22, 12), wood); w.rotation.z = Math.PI / 2; w.position.set(x, 0.55, 0); yaw.add(w); }
+    const axle = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.18, 0.18), dk); axle.position.y = 0.55; yaw.add(axle);
+    const shield = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1, 0.1), steel); shield.position.set(0, 1, 0.35); yaw.add(shield);
+    for (const x of [-0.3, 0.3]) { const trail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.2), steel); trail.position.set(x, 0.3, -1.1); trail.rotation.x = -0.2; yaw.add(trail); }
+    const pitch = new THREE.Group(); pitch.position.y = 0.9; yaw.add(pitch);
+    const breech = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 0.9), steel); pitch.add(breech);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 3.4, 8), steel); barrel.rotation.x = Math.PI / 2; barrel.position.z = 1.9; pitch.add(barrel);
+    scene.add(shadowAll(g));
+    // face the sea to begin with
+    batteries.push({ b, g, yaw, pitch, barrel, t: rr(6, 14), dead: false, aimY: -Math.PI / 2, revealed: false, recoil: 0 });
+  }
+}
+function artilleryTarget(G) {
+  // landing craft on the run in first, then tanks and troops on the sand, else the waterline
+  const inbound = craft.filter(C => C.st === 'in' && C.x > coastX(C.z) - 40);
+  if (inbound.length && rand() < 0.5) { const C = pickOne(inbound); return { x: C.x, y: WL, z: C.z, vx: 8, vz: 0, craft: true }; }
+  const bt = tanks.filter(t => t.beach && !t.ride && !t.dead);
+  if (bt.length && rand() < 0.4) { const t = pickOne(bt); return { x: t.x, y: t.y, z: t.z, vx: 0, vz: 0 }; }
+  const beach = soldiers.filter(i => pX[i] < coastX(pZ[i]) + 14);
+  if (beach.length) { const i = pickOne(beach); return { x: pX[i], y: pY[i], z: pZ[i], vx: 0, vz: 0 }; }
+  if (inbound.length) { const C = pickOne(inbound); return { x: C.x, y: WL, z: C.z, vx: 8, vz: 0, craft: true }; }
+  const z = G.b.cz + rr(-20, 20), x = coastX(z) + rr(-3, 6);
+  return { x, y: groundAt(x, z), z, vx: 0, vz: 0 };
+}
+function sinkCraft(C) {
+  if (C.st === 'sink') return;
+  C.st = 'sink'; C.t = 0;
+  if (C.tank && C.tank.ride) destroyTank(C.tank);
+  explode(C.x, WL + 0.5, C.z, 2.5, 8, { noCrater: true });
+  splash(C.x, WL, C.z, 14, 1.4);
+  toast('💥 A landing craft has been hit!', 'crafthit', 3);
+}
+function updateArtillery(dt) {
+  for (const G of batteries) {
+    if (G.dead) continue;
+    if (G.b.alive < G.b.total * 0.5) {
+      G.dead = true; scene.remove(G.g);
+      explode(G.b.cx, G.b.base + 1.2, G.b.cz, 2.5, 8, { fire: true, noCrater: true });
+      toast('💥 German artillery knocked out!', 'gundead', 2);
+      continue;
+    }
+    G.recoil = Math.max(0, G.recoil - dt * 2); G.barrel.position.z = 1.9 - G.recoil * 0.7;
+    G.t -= dt;
+    if (G.tgt) {   // lay the gun before firing
+      G.aimY += angDiff(Math.atan2(G.tgt.x - G.b.cx, G.tgt.z - G.b.cz), G.aimY) * Math.min(1, dt * 2);
+      G.pitch.rotation.x = -0.55;
+    }
+    G.yaw.rotation.y = G.aimY;
+    if (G.t > 1.2 || G.tgt) { if (G.t > 0) continue; }
+    if (!G.tgt) { G.tgt = artilleryTarget(G); continue; }
+    // fire: a high lobbing shot, leading a moving landing craft
+    const T = G.tgt; G.tgt = null; G.t = rr(7, 11); G.recoil = 1; G.revealed = true;
+    const sx = G.b.cx + Math.sin(G.aimY) * 3, sy = G.b.base + 3, sz = G.b.cz + Math.cos(G.aimY) * 3, gv = 20;
+    const fl = 2.2 + Math.hypot(T.x - sx, T.z - sz) / 40;
+    const tx = T.x + T.vx * fl + rr(-3, 3), tz = T.z + T.vz * fl + rr(-3, 3);
+    const p = addProjectile('nshell', new THREE.Mesh(shellGeo, PMATS.dark), sx, sy, sz, (tx - sx) / fl, (T.y - sy) / fl + 0.5 * gv * fl, (tz - sz) / fl, gv);
+    p.power = 8;
+    for (let i = 0; i < 8; i++) fire(sx, sy, sz, rr(-2, 2), rr(1, 3), rr(-2, 2), 0.2, 0.6, 1.1);
+    smoke(sx, sy, sz, 0, 1.5, 0, 2, 0.8, 2.4, 0x888888, 0xcccccc, 0.5);
+    boom(0.3);
+    toast('💥 German artillery is shelling the beach!', 'artillery', 12);
+    // a direct hit on a landing craft sinks it
+    after(fl, () => { for (const C of craft) if (C.st !== 'sink' && C.st !== 'out' && Math.hypot(C.x - tx, C.z - tz) < 3.5) sinkCraft(C); });
+  }
+}
 function soldierUp(i) {
   if (i < 0) return;
   personMesh.setColorAt(i, tmpC.setHex(pickOne(OLIVE))); personColorDirty = true;
@@ -530,6 +605,12 @@ function updateDDay(dt) {
   for (let k = craft.length - 1; k >= 0; k--) {
     const C = craft[k], ws = waterSurf(C.x, C.z);
     C.t += dt;
+    if (C.st === 'sink') {   // hit by a shell: settle by the stern and go under
+      C.g.position.y -= dt * 0.6; C.g.rotation.z = Math.min(0.35, C.t * 0.15);
+      if (rand() < dt * 6) smoke(C.x + rr(-1, 1), WL + 0.5, C.z + rr(-1, 1), 0, 1.5, 0, 1.6, 0.6, 1.8, 0x2a2a2a, 0x666666, 0.6);
+      if (C.t > 5) { scene.remove(C.g); craft.splice(k, 1); }
+      continue;
+    }
     if (C.st === 'in') {
       C.x += 8 * dt;
       if (ws - terrainH(C.x + (C.tank ? 4.5 : 3.5), C.z) < 0.5) { C.st = 'land'; C.t = 0; }
@@ -554,6 +635,7 @@ function updateDDay(dt) {
   updateParatroopers(dt);
   updateFighters(dt);
   updateFlakGuns(dt);
+  updateArtillery(dt);
   // soldiers push inland; walkers that strayed back toward the sea turn around
   for (let k = soldiers.length - 1; k >= 0; k--) {
     const i = soldiers[k];
@@ -594,7 +676,15 @@ function updateDDay(dt) {
     b.bombardT = (b.bombardT === undefined ? rr(3, 8) : b.bombardT) - dt;
     if (b.bombardT > 0) continue;
     b.bombardT = rr(7, 12);
+    // counter-battery fire on any artillery that has given its position away, else the bunker line
+    const guns = batteries.filter(G => !G.dead && G.revealed);
     const live = BUNKERS.filter(B => B.alive > B.total * 0.25);
+    if (guns.length && (rand() < 0.3 || !live.length)) {
+      const G = pickOne(guns);
+      shipSalvo(b, G.b.cx, G.b.base + 1, G.b.cz, 4, 0, 0, 16);
+      toast('🎯 The fleet is firing on the German guns!', 'counterbat', 12);
+      continue;
+    }
     if (!live.length) continue;
     const B = pickOne(live);
     shipSalvo(b, B.cx + 1, B.base + 1.5, B.cz, 3, 0, 0, 16);
@@ -704,7 +794,7 @@ function updateMidway(dt) {
 // ---------------------------------------------------------------------------
 function initWW2() {
   if (MAPT === 'blitz') initBlitz();
-  if (MAPT === 'dday') initFlak();
+  if (MAPT === 'dday') { initFlak(); initArtillery(); }
   if (MAPT === 'dday') toast('🪖 D-Day — the landings are under way', 'ddayintro', 3);
 }
 function updateWW2(dt) {
