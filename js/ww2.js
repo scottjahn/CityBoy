@@ -6,6 +6,7 @@
 // Artillery further back shells the beach and the landing craft; the fleet fires back once it's spotted.
 // Flak guns behind the bunkers shoot at Allied planes; the warships fire flak at German fighters.
 // Fighters: Allied ones strafe the bunkers, German ones go after the transports and troops, and they dogfight.
+// Plane tools (any map): dive bombers, kamikazes, paratroopers and carpet bombing.
 // The Blitz: London at night — bomber raids, searchlights, barrage balloons and flak.
 // (Midway's air strikes live with the carrier jets in extras.js; the WW2 maps themselves are built in fleet.js.)
 'use strict';
@@ -145,7 +146,7 @@ function makeChute() {
 }
 function addTransport(x, y, z, jumpers) {
   const g = makeTransport(); scene.add(g);
-  const T = { g, pos: new THREE.Vector3(x, y, z), rad: 6, hp: 18, jumpers, jumpT: 0, dropX: rr(-8, 20), glider: null };
+  const T = { g, pos: new THREE.Vector3(x, y, z), rad: 6, hp: 18, jumpers, jumpT: 0, dropX: rr(-8, 20), glider: null, dir: 0, drop: null };
   T.hit = p => {
     T.hp -= p;
     if (T.hp <= 0 && transports.includes(T)) {
@@ -293,28 +294,35 @@ function paraLanding(x, z) {
 }
 function updateParatroopers(dt) {
   paraT -= dt;
-  if (paraT <= 0 && !transports.length) { startParaWave(); paraT = rr(30, 45); }
+  if (paraT <= 0 && !transports.some(T => !T.drop)) { startParaWave(); paraT = rr(30, 45); }
+  updateTransports(dt);
+  updateGliders(dt);
+}
+// transport planes and their parachutes (D-Day waves and the Paratroopers tool)
+function updateTransports(dt) {
   for (let k = transports.length - 1; k >= 0; k--) {
-    const T = transports[k];
-    T.pos.x += 22 * dt;
-    T.g.position.copy(T.pos); T.g.rotation.set(0, Math.PI / 2, 0);
-    // jump once over the drop zone, one man every third of a second
+    const T = transports[k], c = Math.cos(T.dir), s = Math.sin(T.dir);
+    T.pos.x += c * 22 * dt; T.pos.z += s * 22 * dt;
+    T.g.position.copy(T.pos); T.g.rotation.set(0, Math.PI / 2 - T.dir, 0);
+    // jump once over the drop zone, one man every third of a second (the tool's planes start a little early,
+    // because the men drift forward before their chutes open)
     T.jumpT -= dt;
-    if (T.jumpers > 0 && T.pos.x > T.dropX && T.jumpT <= 0) {
+    const along = T.drop ? (T.pos.x - T.drop.x) * c + (T.pos.z - T.drop.z) * s + 26 : T.pos.x - T.dropX;
+    if (T.jumpers > 0 && along > 0 && T.jumpT <= 0) {
       T.jumpT = 0.35; T.jumpers--;
-      const g = makeChute(); g.position.set(T.pos.x - 3, T.pos.y - 1, T.pos.z + rr(-0.5, 0.5)); scene.add(g);
-      chutes.push({ g, vx: 14, vy: -2, vz: rr(-1, 1), t: 0, sway: rand() * 6 });
+      const g = makeChute(); g.position.set(T.pos.x - c * 3, T.pos.y - 1, T.pos.z - s * 3); scene.add(g);
+      const side = rr(-1, 1);
+      chutes.push({ g, vx: c * 14 - s * side, vy: -2, vz: s * 14 + c * side, t: 0, sway: rand() * 6 });
       if (!paraToast) { paraToast = true; toast('🪂 The paratroopers are jumping!', 'parajump', 3); }
     }
-    if (T.pos.x > HALF + 90) { scene.remove(T.g); unregisterAircraft(T); transports.splice(k, 1); }
+    if (T.pos.x * c + T.pos.z * s > HALF + 90) { scene.remove(T.g); unregisterAircraft(T); transports.splice(k, 1); }
   }
-  updateGliders(dt);
   for (let k = chutes.length - 1; k >= 0; k--) {
     const C = chutes[k], g = C.g;
     C.t += dt;
     const open = C.t > 0.8;
     if (open && !g.userData.canopy.visible) { g.userData.canopy.visible = g.userData.lines.visible = true; }
-    if (open) { C.vy += (-3.2 - C.vy) * Math.min(1, dt * 3); C.vx *= Math.exp(-dt * 1.5); }
+    if (open) { C.vy += (-3.2 - C.vy) * Math.min(1, dt * 3); C.vx *= Math.exp(-dt * 1.5); C.vz *= Math.exp(-dt * 1.5); }
     else C.vy -= 14 * dt;
     g.position.x += C.vx * dt; g.position.y += C.vy * dt; g.position.z += C.vz * dt;
     g.rotation.z = open ? Math.sin(time * 1.6 + C.sway) * 0.12 : 0;
@@ -369,7 +377,7 @@ function fireTracer(F, aim) {
   tracers.push({ m, v, t: 0.35 });
 }
 function airTargets(side) {
-  if (side === 'allied') return fighters.filter(f => f.side === 'axis');
+  if (side === 'allied') return [...fighters.filter(f => f.side === 'axis'), ...strikers];
   return [...fighters.filter(f => f.side === 'allied'), ...transports, ...gliders.filter(G => G.st === 'tow' || G.st === 'glide')];
 }
 // the Warplanes tool: one Allied and one German fighter come in from opposite sides and fight it out
@@ -925,26 +933,34 @@ function startRaid() {
   }
   toast('🚨 AIR RAID! Bombers over London!', 'raid', 5);
 }
-function updateBlitz(dt) {
-  raidT -= dt;
-  if (raidT <= 0 && raiders.length < (LOWQ ? 4 : 6)) { startRaid(); raidT = rr(28, 40); }
+// bomber formations: Blitz raids (bomb anywhere over the city) and the Carpet Bombing tool (bomb a strip
+// through the spot you tapped, released early so the bombs fall onto it)
+function updateRaiders(dt) {
   for (let k = raiders.length - 1; k >= 0; k--) {
     const R = raiders[k];
     R.pos.addScaledVector(R.vel, dt);
     R.g.position.copy(R.pos); R.g.rotation.set(0, Math.atan2(R.vel.x, R.vel.z), 0);
-    const over = Math.abs(R.pos.x) < 70 && Math.abs(R.pos.z) < 70;
+    let over;
+    if (R.zone) { const sp = R.vel.length(), along = ((R.pos.x - R.zone.x) * R.vel.x + (R.pos.z - R.zone.z) * R.vel.z) / sp + R.lead; over = Math.abs(along) < 34; }
+    else over = Math.abs(R.pos.x) < 70 && Math.abs(R.pos.z) < 70;
     R.bombT -= dt;
     if (over && R.bombs > 0 && R.bombT <= 0) {
-      R.bombT = rr(0.45, 0.8); R.bombs--;
+      R.bombT = R.zone ? rr(0.3, 0.45) : rr(0.45, 0.8); R.bombs--;
       addProjectile('bomb', bombMesh(0.8), R.pos.x, R.pos.y - 1.5, R.pos.z, R.vel.x * 0.5, -1, R.vel.z * 0.5, 20, R);
     }
-    // flak bursting around the formation
-    if (over && rand() < dt * 2.5) {
+    // flak bursting around the formation over London
+    if (MAPT === 'blitz' && over && rand() < dt * 2.5) {
       smoke(R.pos.x + rr(-8, 8), R.pos.y + rr(-3, 5), R.pos.z + rr(-8, 8), 0, 0.3, 0, rr(1.2, 2), 0.6, 2, 0x1a1a1a, 0x3a3a3a, 0.4);
       if (rand() < 0.06) R.hit(9);
     }
-    if (R.pos.length() > 260) { scene.remove(R.g); unregisterAircraft(R); raiders.splice(k, 1); }
+    const far = R.zone ? Math.hypot(R.pos.x - R.zone.x, R.pos.z - R.zone.z) : R.pos.length();
+    if (far > 260) { scene.remove(R.g); unregisterAircraft(R); raiders.splice(k, 1); }
   }
+}
+function updateBlitz(dt) {
+  raidT -= dt;
+  if (raidT <= 0 && raiders.length < (LOWQ ? 4 : 6)) { startRaid(); raidT = rr(28, 40); }
+  updateRaiders(dt);
   for (const B of balloons) { B.pos.y = B.alt + Math.sin(time * 0.6 + B.ph) * 0.6; B.g.rotation.y += dt * 0.05; }
   // searchlights wander, and lock onto bombers that come near
   for (const L of searchlights) {
@@ -956,6 +972,140 @@ function updateBlitz(dt) {
     L.ct = L.ct === undefined ? tilt : L.ct + (tilt - L.ct) * Math.min(1, dt * 2);
     L.m.rotation.set(0, 0, 0); L.m.rotateY(L.cy); L.m.rotateX(L.ct);
   }
+}
+
+// ---------------------------------------------------------------------------
+//  Plane tools (any map): dive bombers, kamikazes, paratroopers and carpet bombing
+// ---------------------------------------------------------------------------
+// the highest roof along a line, so planes come in above the skyline on the way
+function pathRoof(x, z, dx, dz, len) {
+  let top = 0;
+  for (let t = 0; t <= len; t += 4) top = Math.max(top, roofAt(x + dx * t, z + dz * t));
+  return top;
+}
+const strikers = [];
+const STRIKER_MAX = LOWQ ? 6 : 10;
+function makeStuka() {
+  const g = makeWW2Fighter('axis'), dk = lam(0x2b2e26);
+  // fixed landing gear with spats, and a bomb under the belly
+  for (const x of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.8, 0.3), dk); leg.position.set(x, -0.55, 0.9); g.add(leg);
+    const spat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.8), dk); spat.position.set(x, -0.95, 0.9); g.add(spat);
+  }
+  const bomb = bombMesh(0.55); bomb.rotation.x = Math.PI / 2; bomb.position.set(0, -0.6, 0.2); g.add(bomb); g.userData.bomb = bomb;
+  g.scale.setScalar(1.15);
+  return g;
+}
+function makeZero() {
+  const g = makeFighter('jp'), red = lam(0xc02020);
+  for (const x of [-1.8, 1.8]) { const d = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 14), red); d.position.set(x, 0.07, 0.4); g.add(d); }
+  return g;
+}
+function spawnStriker(kind, x, z) {
+  if (strikers.length >= STRIKER_MAX) return toast(`Max ${STRIKER_MAX} attack planes`, 'maxstrike', 1);
+  const a = rand() * 6.28, ca = Math.cos(a), sa = Math.sin(a);
+  const ty = Math.max(groundAt(x, z), roofAt(x, z));
+  const cruise = Math.max(50, ty + 30, pathRoof(x, z, ca, sa, 150) + 12);
+  const g = kind === 'dive' ? makeStuka() : makeZero(); scene.add(g);
+  const S = { g, kind, pos: new THREE.Vector3(x + ca * 150, cruise, z + sa * 150), h: a + Math.PI, spd: 24, st: 'in', tx: x, ty, tz: z,
+    rad: 2, hp: 5, roll: 0, pitch: 0, vel: new THREE.Vector3(), cruise, t: 0 };
+  S.hit = p => { S.hp -= p; if (S.hp <= 0) downStriker(S); };
+  registerAircraft(S); strikers.push(S);
+  toast(kind === 'dive' ? '🦅 Dive bomber inbound!' : '💥 Kamikaze inbound!', 'strike' + kind, 1);
+}
+function removeStriker(S) { const k = strikers.indexOf(S); if (k < 0) return false; strikers.splice(k, 1); unregisterAircraft(S); return true; }
+function downStriker(S) {
+  if (!removeStriker(S)) return;
+  addFaller(S.g, S.pos.clone(), S.st === 'dive' ? S.vel.clone() : new THREE.Vector3(Math.cos(S.h) * S.spd * 0.7, -5, Math.sin(S.h) * S.spd * 0.7), 2.5, 5, null);
+  toast(S.kind === 'dive' ? '💥 Dive bomber shot down!' : '💥 Kamikaze shot down!', 'strikedown', 1.5);
+}
+function updateStrikers(dt) {
+  for (let k = strikers.length - 1; k >= 0; k--) {
+    const S = strikers[k];
+    S.t += dt;
+    if (S.st === 'dive') {
+      // straight down the line at the target, getting faster
+      S.spd = Math.min(46, S.spd + 14 * dt);
+      S.vel.set(S.tx - S.pos.x, S.ty + (S.kind === 'dive' ? 2.5 : 0) - S.pos.y, S.tz - S.pos.z);
+      const d = S.vel.length(); S.vel.multiplyScalar(S.spd / Math.max(0.01, d));
+      S.pos.addScaledVector(S.vel, dt);
+      S.h = Math.atan2(S.vel.z, S.vel.x); S.pitch = Math.atan2(-S.vel.y, Math.hypot(S.vel.x, S.vel.z)); S.roll *= Math.exp(-dt * 3);
+      if (S.kind === 'dive' && (d < 24 || S.pos.y - S.ty < 16)) {
+        // let go of the bomb and pull out
+        addProjectile('bomb', bombMesh(1.1), S.pos.x, S.pos.y - 1, S.pos.z, S.vel.x * 0.9, S.vel.y * 0.9, S.vel.z * 0.9, 20, S, { dive: true });
+        S.g.userData.bomb.visible = false; S.st = 'pull'; S.t = 0;
+      } else if (S.kind === 'kamikaze') {
+        const gy = groundAt(S.pos.x, S.pos.z);
+        if (d < 1.5 || cellAt(S.pos.x, S.pos.y, S.pos.z) >= 0 || S.pos.y < gy + 0.4 || (HAS_WATER && S.pos.y < waterSurf(S.pos.x, S.pos.z) + 0.3)) {
+          removeStriker(S); scene.remove(S.g);
+          explode(S.pos.x, Math.max(S.pos.y, gy + 0.5), S.pos.z, 6, 22, { fire: true });
+          diveBombHit(S.pos.x, S.pos.z); diveBombHit(S.pos.x, S.pos.z);
+          if (HAS_WATER && waterSurf(S.pos.x, S.pos.z) > gy + 0.3) splash(S.pos.x, waterSurf(S.pos.x, S.pos.z), S.pos.z, 30, 1.5);
+          continue;
+        }
+      }
+      if (S.st === 'dive' && S.kind === 'dive' && cellAt(S.pos.x + S.vel.x * 0.1, S.pos.y + S.vel.y * 0.1, S.pos.z + S.vel.z * 0.1) >= 0) {
+        removeStriker(S); scene.remove(S.g); explode(S.pos.x, S.pos.y, S.pos.z, 4, 14, { fire: true }); continue;
+      }
+    } else {
+      const hd = Math.hypot(S.tx - S.pos.x, S.tz - S.pos.z);
+      if (S.st === 'in') {
+        const off = steerFighter(S, S.tx, S.cruise, S.tz, dt, 1.2);
+        // roll in once the target is far enough below to dive at it steeply
+        if (Math.abs(off) < 0.2 && hd < (S.pos.y - S.ty) * 0.8) {
+          S.st = 'dive'; S.t = 0;
+          if (S.kind === 'dive') { tone(500, 1500, 3.2, 'sawtooth', 0.05); toast('📢 Dive bomber diving!', 'stukadive', 4); }
+          else tone(1000, 420, 3, 'square', 0.035);
+        }
+      } else {   // pull out, then fly away and climb off the map
+        S.spd = Math.max(26, S.spd - 8 * dt);
+        if (S.st === 'pull') { S.pos.y += 20 * dt * Math.min(1, S.t * 1.5); if (S.t > 3 || S.pos.y > S.cruise) S.st = 'leave'; }
+        else steerFighter(S, S.pos.x + Math.cos(S.h) * 50, S.cruise, S.pos.z + Math.sin(S.h) * 50, dt);
+        if (hd > 200) { removeStriker(S); scene.remove(S.g); continue; }
+      }
+      S.pitch += ((S.st === 'pull' ? -0.6 : 0) - S.pitch) * Math.min(1, dt * 3);
+      S.pos.x += Math.cos(S.h) * S.spd * dt; S.pos.z += Math.sin(S.h) * S.spd * dt;
+      // climb over anything tall in the way
+      const c = Math.cos(S.h), s = Math.sin(S.h);
+      let want = roofAt(S.pos.x, S.pos.z) + 3;
+      for (const dd of [6, 12, 18]) want = Math.max(want, roofAt(S.pos.x + c * dd, S.pos.z + s * dd) + 4);
+      if (S.pos.y < want) S.pos.y += Math.min(want - S.pos.y, 50 * dt);
+      if (cellAt(S.pos.x, S.pos.y, S.pos.z) >= 0) { removeStriker(S); scene.remove(S.g); explode(S.pos.x, S.pos.y, S.pos.z, 3, 10, { fire: true }); continue; }
+    }
+    S.g.position.copy(S.pos); S.g.rotation.set(S.pitch, Math.PI / 2 - S.h, S.roll);
+  }
+}
+// Paratroopers tool: a transport flies over the spot and a stick of paratroopers jumps onto it
+function spawnParatroopers(x, z) {
+  if (transports.filter(T => T.drop).length >= (LOWQ ? 3 : 6)) return toast('Too many transports in the air', 'maxtrans', 1);
+  const a = rand() * 6.28, c = Math.cos(a), s = Math.sin(a);
+  const alt = Math.max(42, pathRoof(x - c * 60, z - s * 60, c, s, 120) + 10);
+  const T = addTransport(x - c * (HALF + 80), alt, z - s * (HALF + 80), LOWQ ? 5 : 8);
+  T.dir = a; T.drop = { x, z };
+  toast('🪂 Paratroopers inbound!', 'paratool', 1);
+}
+// Carpet Bombing tool: a formation of heavy bombers lays a strip of bombs through the spot
+function spawnCarpetBombers(x, z) {
+  if (raiders.filter(R => R.zone).length >= (LOWQ ? 4 : 9)) return toast('Too many bombers in the air', 'maxcarpet', 1);
+  const n = LOWQ ? 2 : 3, a = rand() * 6.28, dx = -Math.cos(a), dz = -Math.sin(a);
+  const alt = Math.max(46, pathRoof(x - dx * 60, z - dz * 60, dx, dz, 120) + 12);
+  const lead = 20 * 0.5 * Math.sqrt(2 * (alt - groundAt(x, z)) / 20);   // how far a bomb carries forward as it falls
+  for (let k = 0; k < n; k++) {
+    const side = (k - (n - 1) / 2) * 12, back = Math.abs(k - (n - 1) / 2) * 10;
+    const pos = new THREE.Vector3(x + Math.cos(a) * (170 + back) - dz * side, alt + rr(-1.5, 1.5), z + Math.sin(a) * (170 + back) + dx * side);
+    const g = makeBomber(); g.scale.setScalar(0.8); scene.add(g);
+    const R = { g, pos, vel: new THREE.Vector3(dx * 20, 0, dz * 20), rad: 6, hp: 26, bombs: 14, bombT: rr(0, 0.3), zone: { x, z }, lead };
+    R.hit = p => { R.hp -= p; if (R.hp <= 0 && raiders.includes(R)) { raiders.splice(raiders.indexOf(R), 1); unregisterAircraft(R); addFaller(g, R.pos.clone(), R.vel.clone().setY(-3), 4, 6, null); toast('🔥 Bomber shot down!', 'raiderdown', 2); } };
+    registerAircraft(R); raiders.push(R);
+  }
+  toast('💣 Bomber formation inbound — carpet bombing!', 'carpet', 1);
+}
+// Clear hazards: take the tool planes out of the sky
+function clearWarPlanes() {
+  for (const S of [...strikers]) { removeStriker(S); scene.remove(S.g); }
+  for (const F of fighters.filter(f => f.home)) { fighters.splice(fighters.indexOf(F), 1); unregisterAircraft(F); scene.remove(F.g); }
+  for (const T of transports.filter(t => t.drop)) { transports.splice(transports.indexOf(T), 1); unregisterAircraft(T); scene.remove(T.g); }
+  for (const R of raiders.filter(r => r.zone)) { raiders.splice(raiders.indexOf(R), 1); unregisterAircraft(R); scene.remove(R.g); }
 }
 
 // ---------------------------------------------------------------------------
@@ -985,5 +1135,12 @@ function updateWW2(dt) {
   if (MAPT === 'dday') updateDDay(dt);
   else if (MAPT === 'blitz') updateBlitz(dt);
   else if (MAPT === 'midway') updateMidway(dt);
-  if (MAPT !== 'dday' && (fighters.length || tracers.length)) updateFighters(dt);   // warplanes from the tool
+  // planes from the tools
+  if (MAPT !== 'dday') {
+    if (fighters.length || tracers.length) updateFighters(dt);
+    if (transports.length || chutes.length) updateTransports(dt);
+    for (let k = soldiers.length - 1; k >= 0; k--) if (!isWalker(pSt[soldiers[k]])) soldiers.splice(k, 1);
+  }
+  if (MAPT !== 'blitz' && raiders.length) updateRaiders(dt);
+  if (strikers.length) updateStrikers(dt);
 }
