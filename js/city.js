@@ -59,7 +59,7 @@ for (let j = 0; j <= BLOCKS; j++) for (let i = 0; i <= BLOCKS; i++) {
 //  taking the two outermost block rows of the flattest dry side
 // ---------------------------------------------------------------------------
 let AIRPORT = null;
-if (LOC === 'earth' && (SIZE === 'town' || SIZE === 'mega') && TYPE !== 'mountain' && TYPE !== 'island' && !OPEN_SEA) {
+if (LOC === 'earth' && (SIZE === 'town' || SIZE === 'mega') && TYPE !== 'mountain' && TYPE !== 'island' && !OPEN_SEA && !WW2) {
   let best = null;
   for (const horiz of [true, false]) for (const outer of [0, BLOCKS]) {
     const dir = outer === 0 ? 1 : -1, in1 = outer + dir, in2 = outer + 2 * dir;
@@ -194,6 +194,8 @@ for (let bx = 0; bx < BLOCKS; bx++) for (let bz = 0; bz < BLOCKS; bz++) {
   if (dry < tot * 0.5) { info.use = 'water'; continue; }
   const cxm = ox + BLOCK / 2 - HALF, czm = oz + BLOCK / 2 - HALF, bd = Math.hypot(cxm, czm);
   if (TYPE === 'harbor' && Math.hypot((cxm - FORD.x) / FORD.rx, (czm - FORD.z) / FORD.rz) < 1.3) { info.use = 'airfield'; continue; }
+  if (MAPT === 'dday' && cxm - coastX(czm) < DDAY_BEACH) continue;
+  if (MAPT === 'midway') continue;   // the beach and the bunker line stay open
   if (PLANET.domes && !info.dome) { info.use = rand() < 0.75 ? 'solar' : 'pad'; continue; }
   const centre = bx === Math.floor(MID) && bz === Math.floor(MID);
   if (SIZE === 'farm' || SIZE === 'village') {
@@ -478,7 +480,7 @@ for (const lot of planLots) {
     finishBuilding(b, w, d, 1.5); continue;
   }
   const dtC = TYPE === 'mountain' ? 52 : SIZE === 'mega' ? 80 : 66;
-  const dt = TYPE === 'harbor' ? rr(0, 0.25) : clamp(1 - Math.hypot(lcx, lcz) / dtC, 0, 1);   // the naval base stays low-rise
+  const dt = TYPE === 'harbor' || MAPT === 'dday' ? rr(0, 0.25) : clamp(1 - Math.hypot(lcx, lcz) / dtC, 0, 1);   // the naval base stays low-rise
   let kind;
   if (lot.special === 'farmhouse') kind = 'res';
   else if (SMALL) kind = w * d >= 9 && rand() < 0.22 ? 'store' : 'res';
@@ -497,6 +499,7 @@ for (const lot of planLots) {
       if (kind === 'office' && dt > 0.55 && rand() < 0.22 && w >= 5 && d >= 5) h = Math.floor(rr(100, 138));
     }
   }
+  if (MAPT === 'dday') h = Math.min(h, kind === 'store' ? 1 : 3);   // a Normandy village
   h = Math.min(h, MAXH - L - 9);
   if (dome) { // stay well under the glass
     while (h > 1) {

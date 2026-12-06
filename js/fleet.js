@@ -4,6 +4,8 @@
 'use strict';
 
 const NAVY = !!(CITY_TYPES[TYPE] && CITY_TYPES[TYPE].navy);
+const DDAY_BEACH = 20;   // D-Day: city blocks closer than this to the shoreline are left as open beach
+const BUNKERS = [];
 const OPEN_SEA = NAVY && TYPE !== 'harbor';
 const DECK = new Int16Array(MAP * MAP);   // walkable deck height per grid column (0 = no deck)
 const ships = [];
@@ -33,6 +35,12 @@ function navyTerrain(x, z) {
   }
   // open ocean, with a few rocky islets out on the horizon
   let h = -9 + fbm(x / 40, z / 40, 3) * 1.2;
+  if (MAPT === 'midway') {   // the atoll: a ring reef just awash, Sand Island and Eastern Island inside it
+    const ring = Math.abs(Math.hypot(x / 1.25, z) - 15);
+    if (ring < 4) h = Math.max(h, -0.6 - ring * 1.6 + fbm(x / 6, z / 6, 2) * 0.4);
+    for (const [ix, iz, R] of [[-7, 1, 8], [9, 3, 5]]) { const d = Math.hypot((x - ix) / 1.3, z - iz); if (d < R) h = Math.max(h, 1.5 * Math.pow(1 - d / R, 0.5) - 0.2 + fbm(x / 5, z / 5, 2) * 0.2); }
+    return h;
+  }
   for (const [ix, iz, R, H] of ISLETS) { const d = Math.hypot(x - ix, z - iz); if (d < R) h = Math.max(h, -9 + (H + 9) * Math.pow(1 - d / R, 1.3) + fbm(x / 8, z / 8, 2) * 1.5); }
   return h;
 }
@@ -151,18 +159,19 @@ const SHIP_TYPES = {
     S.mast(0.3, 8);
   } },
   // --- modern carrier group --------------------------------------------------
-  carrier: { name: 'Aircraft carrier', L: 66, B: 13, build(S) {
-    S.hull({ B: 9, F: 5, sheer: 0, bowT: 0.8, col: MODERN, deck: MODERN });
+  carrier: { name: 'Aircraft carrier', L: 66, B: 13, build(S, o = {}) {
+    const ww2 = !!o.ww2, deckC = ww2 ? 0x8c6c48 : CARRIER_DECK;   // WW2 flattops had wooden flight decks
+    S.hull({ B: 9, F: 5, sheer: 0, bowT: 0.8, col: ww2 ? HAZE : MODERN, deck: ww2 ? HAZE : MODERN });
     const y = 5;
     for (let u = S.u0 + 1; u < S.u0 + S.L; u++) {
       const t = (u - S.u0) / S.L;
       let vl = -6, vr = 6;
-      if (t > 0.12 && t < 0.6) vl = -6 - Math.round(2.5 * Math.sin((t - 0.12) / 0.48 * Math.PI));   // angled deck sponson
+      if (!ww2 && t > 0.12 && t < 0.6) vl = -6 - Math.round(2.5 * Math.sin((t - 0.12) / 0.48 * Math.PI));   // angled deck sponson
       if (t > 0.88) { const k = Math.round((t - 0.88) / 0.12 * 4); vl += k; vr -= k; }
       for (let v = vl; v <= vr; v++) {
-        let c = CARRIER_DECK;
-        if (v === 0 && (u & 1) && t > 0.6) c = 0xe8e8e8;                                    // bow centreline
-        if (t < 0.6 && Math.abs(v - Math.round(-1 - (0.6 - t) * 6)) < 1 && (u & 1)) c = 0xe8e8e8; // angled landing line
+        let c = deckC;
+        if (v === 0 && (u & 1) && (ww2 || t > 0.6)) c = 0xe8e8e8;                                    // bow centreline
+        if (!ww2 && t < 0.6 && Math.abs(v - Math.round(-1 - (0.6 - t) * 6)) < 1 && (u & 1)) c = 0xe8e8e8; // angled landing line
         if (Math.abs(v) === Math.max(-vl, vr) && t < 0.6 && v < 0 && v === vl) c = 0xd9c14a;
         S.set(u, v, y, c);
         S.walk.set(`${u},${v}`, y + 1);
@@ -258,10 +267,11 @@ function placeShip(kind, wx, wz, axis, sgn, opt = {}) {
   let x0 = MAP, z0 = MAP, x1 = 0, z1 = 0, top = 0;
   for (const k of cols) { const gx = k % MAP, gz = (k / MAP) | 0; x0 = Math.min(x0, gx); x1 = Math.max(x1, gx); z0 = Math.min(z0, gz); z1 = Math.max(z1, gz); }
   const b = newBuilding({ kind: 'ship', ship: kind, shipName: T.name, x0, z0, w: x1 - x0 + 1, d: z1 - z0 + 1, base: 0, cx: wx, cz: wz, weak: rr(0.9, 1.2), axis, sgn, pirate: !!opt.pirate });
-  const base = new THREE.Color();
+  const base = new THREE.Color(), tint = opt.tint !== undefined ? new THREE.Color(opt.tint) : null;
   for (const [u, v, y, col, mesh, anchor] of S.cells.values()) {
     const [gx, gz] = toG(u, v);
-    base.setHex(col).multiplyScalar(1 + rr(-0.04, 0.04));
+    base.setHex(col); if (tint) base.lerp(tint, 0.3);
+    base.multiplyScalar(1 + rr(-0.04, 0.04));
     addCell(gx, y, gz, b, base.getHex(), mesh, anchor);
     top = Math.max(top, y + 1);
   }
@@ -277,6 +287,7 @@ function placeShip(kind, wx, wz, axis, sgn, opt = {}) {
   }
   // hatches: crew come up here when the ship is hit
   for (let n = 0; n < 6; n++) { const k = pickOne(b.deckCols); b.doors.push([k % MAP + 0.5 - HALF, ((k / MAP) | 0) + 0.5 - HALF]); }
+  b.side = opt.side || null;
   ships.push(b);
   return b;
 }
@@ -312,8 +323,55 @@ function buildFordIsland() {
   t.doors.push([11, -11.6]); finishBuilding(t, 2, 2, 0.3);
 }
 const FLEET_N = { farm: 3, village: 5, town: 8, mega: 13 }[SIZE];
+// D-Day: concrete bunkers along the top of the beach, steel hedgehogs on the sand, battleships offshore
+function buildDDay() {
+  const CONC = 0x9d998e;
+  for (let z = -56; z <= 56; z += rr(15, 20)) {
+    const wx = coastX(z) + 9, gx = Math.round(wx + HALF) - 2, gz = Math.round(z + HALF) - 2;
+    const L = Math.max(1, Math.round(terrainH(wx, z)));
+    const b = newBuilding({ kind: 'bunker', x0: gx, z0: gz, w: 4, d: 5, h: 4, base: L, cx: wx, cz: z, weak: 0.45 });
+    for (let k = 1; k < 4; k++) addCell(gx, L + 1, gz + k, b, 0x1b1d1f, M_PLAIN, false);   // firing slit facing the sea
+    addCell(gx - 1, L + 1, gz + 2, b, 0x2c3034, M_PLAIN, false);                           // gun barrel
+    boxCells(b, gx, gz, 4, 5, L, 3, CONC, M_PLAIN, true, 0.08);
+    boxCells(b, gx - 1, gz - 1, 6, 7, L + 3, 1, 0x8b877c, M_PLAIN, false, 0.06);
+    b.doors.push([wx + 2.6, z]);
+    finishBuilding(b, 4, 5, 0.08);   // a gun crew of half a dozen
+    BUNKERS.push(b);
+  }
+  const nH = { farm: 14, village: 22, town: 30, mega: 40 }[SIZE];
+  for (let n = 0, tries = 0; n < nH && tries < 400; tries++) {
+    const z = rr(-62, 62), wx = coastX(z) + rr(-3, 5), gx = Math.round(wx + HALF), gz = Math.round(z + HALF);
+    const L = Math.max(0, Math.round(terrainH(wx, z)));
+    if (L > 2 || occ[OI(gx, L, gz)] || occ[OI(gx + 1, L, gz + 1)] || occ[OI(gx - 1, L, gz - 1)]) continue;
+    const b = newBuilding({ kind: 'obstacle', x0: gx - 1, z0: gz - 1, w: 3, d: 3, h: 2, base: L, cx: wx, cz: z, weak: 0.6 });
+    const c = 0x3a3330 + (rand() * 3 | 0) * 0x050505;
+    addCell(gx, L, gz, b, c, M_PLAIN, true); addCell(gx - 1, L, gz - 1, b, c, M_PLAIN, true); addCell(gx + 1, L, gz + 1, b, c, M_PLAIN, true);
+    addCell(gx + 1, L, gz - 1, b, c, M_PLAIN, true); addCell(gx, L + 1, gz, b, c, M_PLAIN, false);
+    finishBuilding(b, 1, 1, 0); n++;
+  }
+  const plan = [['dread', -30, 28], ['fast', 30, 28], ['destroyer', 0, 16], ['super', -2, 42]].slice(0, { farm: 1, village: 2, town: 3, mega: 4 }[SIZE]);
+  for (const [kind, z, off] of plan) placeNear(kind, Math.max(-71, coastX(z) - off), z, 'z', 1);
+}
+// Midway: an American task force to the north and a Japanese one to the south, carriers at the heart of each
+function buildMidway() {
+  const per = { farm: 2, village: 3, town: 5, mega: 7 }[SIZE];
+  const plan = [['carrier', 0, 50], ['destroyer', -38, 32], ['dread', -28, 66], ['cruiser', 36, 32], ['fast', 34, 66], ['destroyer', 0, 30], ['frigate', 62, 50]];
+  for (const [side, s, tint] of [['us', -1, undefined], ['jp', 1, 0x55584c]]) {
+    for (const [kind, x, z] of plan.slice(0, per)) {
+      const b = placeNear(kind, x * -s, z * s, 'x', -s, { ww2: true, side, tint });
+      if (b) b.side = side;
+    }
+  }
+  // Sand Island airstrip
+  const g = v => (v + HALF) * PX;
+  gctx.save(); gctx.fillStyle = '#4a4a46'; gctx.fillRect(g(-14), g(0), 14 * PX, 2 * PX);
+  gctx.fillStyle = '#efefef'; for (let x = -13; x < -1; x += 2.5) gctx.fillRect(g(x), g(0.9), 1.2 * PX, 0.2 * PX);
+  gctx.restore(); groundDirty = true;
+}
 function buildFleet() {
+  if (MAPT === 'dday') return buildDDay();
   if (!NAVY) return;
+  if (MAPT === 'midway') return buildMidway();
   if (TYPE === 'fleet') {
     // battle lines: columns of battleships steaming the same way
     const kinds = ['super', 'fast', 'dread', 'bcruiser', 'fast', 'dread', 'super', 'bcruiser'];

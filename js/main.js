@@ -2,6 +2,7 @@
 'use strict';
 
 spawnInitialPeople();
+initWW2();
 initTraffic();
 initBoats();
 selectTool('missile');
@@ -74,6 +75,7 @@ function simulate(dt, rdt) {
   updateAir(dt);
   updateExtras(dt);
   updateFleet(dt);
+  updateWW2(dt);
   updateFires(dt);
   if (dirtyB.size) { const list = [...dirtyB]; dirtyB.clear(); for (const b of list) checkSupport(b); }
   updateThreat(dt);

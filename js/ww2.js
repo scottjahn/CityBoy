@@ -1,0 +1,213 @@
+// CityBoy — World War II scenarios that run during play.
+// D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
+// The Blitz: London at night — bomber raids, searchlights, barrage balloons and flak.
+// (Midway's air strikes live with the carrier jets in extras.js; the WW2 maps themselves are built in fleet.js.)
+'use strict';
+
+const OLIVE = [0x4b5320, 0x5d6b3a, 0x3f4a26, 0x6b6b3a];
+
+// ---------------------------------------------------------------------------
+//  D-Day
+// ---------------------------------------------------------------------------
+const craft = [];
+const soldiers = [];
+let craftT = 1, ddayToast = false;
+function makeLandingCraft() {
+  const g = new THREE.Group(), hull = lam(0x6b7466), dk = lam(0x4d554a);
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 6.5), hull); floor.position.y = 0.1; g.add(floor);
+  for (const x of [-1.4, 1.4]) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 6.5), hull); s.position.set(x, 0.8, 0); g.add(s); }
+  const back = new THREE.Mesh(new THREE.BoxGeometry(3, 1.8, 1.2), dk); back.position.set(0, 1, -2.8); g.add(back);
+  const ramp = new THREE.Group(); ramp.position.set(0, 0.3, 3.25); g.add(ramp);
+  const rp = new THREE.Mesh(new THREE.BoxGeometry(3, 1.5, 0.2), dk); rp.position.y = 0.75; ramp.add(rp);
+  g.userData.ramp = ramp;
+  return shadowAll(g);
+}
+function spawnCraft() {
+  // pick a stretch of beach clear of hedgehogs
+  for (let tries = 0; tries < 20; tries++) {
+    const z = rr(-58, 58), sx = coastX(z) - 34;
+    let clear = true;
+    for (let x = coastX(z) - 6; x < coastX(z) + 4; x += 1) if (cellAt(x, 0.5, z) >= 0 || cellAt(x, 1.5, z) >= 0) { clear = false; break; }
+    if (!clear) continue;
+    const g = makeLandingCraft(); scene.add(g);
+    craft.push({ g, x: sx, z, st: 'in', t: 0, n: LOWQ ? 4 : 7 });
+    return;
+  }
+}
+function soldierUp(i) {
+  if (i < 0) return;
+  personMesh.setColorAt(i, tmpC.setHex(pickOne(OLIVE))); personColorDirty = true;
+  soldiers.push(i);
+}
+function updateDDay(dt) {
+  // waves of landing craft
+  craftT -= dt;
+  if (craftT <= 0 && craft.length < (LOWQ ? 3 : 5)) { spawnCraft(); craftT = rr(4, 7); }
+  for (let k = craft.length - 1; k >= 0; k--) {
+    const C = craft[k], ws = waterSurf(C.x, C.z);
+    C.t += dt;
+    if (C.st === 'in') {
+      C.x += 8 * dt;
+      if (ws - terrainH(C.x + 3.5, C.z) < 0.5) { C.st = 'land'; C.t = 0; }
+      for (const B of BUNKERS) if (B.alive > B.total * 0.4 && rand() < dt * 0.15 && Math.abs(B.cz - C.z) < 30) splash(C.x + rr(-4, 4), WL, C.z + rr(-4, 4), 8, 0.7);   // near misses
+    } else if (C.st === 'land') {
+      C.g.userData.ramp.rotation.x = Math.min(1.45, C.t * 2.2);
+      if (C.t > 0.7 && C.n > 0 && rand() < dt * 6) {
+        const i = spawnPerson(C.x + 3.6 + rr(0, 1), C.z + rr(-1.2, 1.2), 1, Math.PI / 2 + rr(-0.5, 0.5));
+        soldierUp(i); C.n--;
+        if (!ddayToast) { ddayToast = true; toast('🪖 The landing craft are hitting the beach!', 'dday', 3); }
+      }
+      if (C.n <= 0 && C.t > 3) { C.st = 'out'; C.t = 0; }
+    } else {
+      C.g.userData.ramp.rotation.x = Math.max(0, 1.45 - C.t * 2);
+      C.x -= 5 * dt;
+      if (C.t > 12) { scene.remove(C.g); craft.splice(k, 1); continue; }
+    }
+    C.g.position.set(C.x, ws - 0.15 + Math.sin(time * 2 + k) * 0.06, C.z);
+    C.g.rotation.y = Math.PI / 2;
+    if (C.st !== 'land' && rand() < dt * 6) spawnFx(smokePool, C.x - 3.5, ws + 0.05, C.z + rr(-1, 1), rr(-0.5, 0.5), rr(0.2, 0.6), rr(-0.5, 0.5), rr(0.8, 1.4), 0.4, 1, 0xffffff, 0xd8eef8, 0.7, 0);
+  }
+  // soldiers push inland; walkers that strayed back toward the sea turn around
+  for (let k = soldiers.length - 1; k >= 0; k--) {
+    const i = soldiers[k];
+    if (!isWalker(pSt[i])) { soldiers.splice(k, 1); continue; }
+    if (pX[i] < coastX(pZ[i]) + 3 && Math.sin(pDir[i]) < 0.3) pDir[i] = Math.PI / 2 + rr(-0.6, 0.6);
+  }
+  // bunkers: machine-gun bursts at the troops on the beach
+  for (const B of BUNKERS) {
+    if (B.alive < B.total * 0.4) continue;
+    B.mgT = (B.mgT || rr(0, 2)) - dt;
+    if (B.mgT > 0) continue;
+    B.mgT = rr(1.2, 2.2);
+    let best = -1, bd = 34;
+    for (const i of soldiers) { const d = Math.hypot(pX[i] - B.cx, pZ[i] - B.cz); if (d < bd && pX[i] < B.cx) { bd = d; best = i; } }
+    if (best < 0) continue;
+    const sx = B.cx - 2.8, sy = B.base + 1.5, sz = B.cz;
+    for (let n = 0; n < 3; n++) {
+      const v = new THREE.Vector3(pX[best] - sx + rr(-0.8, 0.8), pY[best] + 0.6 - sy, pZ[best] - sz + rr(-0.8, 0.8)).normalize().multiplyScalar(60);
+      after(n * 0.12, () => addProjectile('bullet', new THREE.Mesh(bulletGeo, PMATS.tracer), sx, sy, sz, v.x, v.y, v.z, 0));
+    }
+  }
+  // the battleships offshore shell the bunker line
+  for (const b of ships) {
+    if (b.sunk || b.sinkQueued) continue;
+    b.bombardT = (b.bombardT === undefined ? rr(3, 8) : b.bombardT) - dt;
+    if (b.bombardT > 0) continue;
+    b.bombardT = rr(7, 12);
+    const live = BUNKERS.filter(B => B.alive > B.total * 0.25);
+    if (!live.length) continue;
+    const B = pickOne(live);
+    shipSalvo(b, B.cx + 1, B.base + 1.5, B.cz, 3, 0, 0, 16);
+    toast('💥 Naval bombardment!', 'bombard', 10);
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  The Blitz
+// ---------------------------------------------------------------------------
+const raiders = [], balloons = [], searchlights = [];
+let raidT = 6, raidN = 0;
+function makeBalloon() {
+  const g = new THREE.Group(), skin = lam(0xb9bcc0);
+  const env = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), skin); env.scale.set(1.3, 1.3, 2.8); g.add(env);
+  for (const [rx, rz] of [[0, 0], [0, Math.PI / 2], [0, -Math.PI / 2]]) {
+    const fin = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 6), skin); fin.scale.set(0.15, 0.9, 0.9);
+    fin.position.set(Math.sin(rz) * 0.9, Math.cos(rz) * 0.9 * (rz === 0 ? 1 : 0), -2.6); fin.rotation.z = rz; g.add(fin);
+  }
+  return shadowAll(g);
+}
+function initBlitz() {
+  setTimeMode('night');
+  // barrage balloons tethered over the city
+  const nB = LOWQ ? 5 : 8;
+  for (let n = 0; n < nB; n++) {
+    const x = rr(-55, 55), z = rr(-55, 55), gy = groundAt(x, z), alt = Math.max(TOPY + 10, 42) + rr(0, 10);
+    const g = makeBalloon(); g.position.set(x, alt, z); g.rotation.y = rr(0, 6.28); scene.add(g);
+    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, gy, z), new THREE.Vector3(x, alt - 1.2, z)]);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x333333 })); scene.add(line);
+    const B = { g, line, pos: g.position, rad: 3, x, z, alt, ph: rand() * 6 };
+    B.hit = () => { if (!balloons.includes(B)) return; balloons.splice(balloons.indexOf(B), 1); unregisterAircraft(B); scene.remove(line); addFaller(g, B.pos.clone(), new THREE.Vector3(rr(-2, 2), -1, rr(-2, 2)), 1.5, 1, null); toast('🎈 Barrage balloon down!', 'balloon', 2); };
+    registerAircraft(B); balloons.push(B);
+  }
+  // searchlights sweeping the sky
+  const mat = new THREE.MeshBasicMaterial({ color: 0xfff4c8, transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+  const beam = new THREE.CylinderGeometry(0.5, 7, 110, 14, 1, true).translate(0, 55, 0);
+  for (let n = 0; n < (LOWQ ? 3 : 6); n++) {
+    const a = n / 6 * 6.28 + rr(-0.3, 0.3), R = rr(30, 60), x = Math.cos(a) * R, z = Math.sin(a) * R;
+    const m = new THREE.Mesh(beam, mat); m.position.set(x, groundAt(x, z) + 0.5, z); scene.add(m);
+    searchlights.push({ m, yaw: rand() * 6.28, tilt: rr(0.25, 0.55), ph: rand() * 6, x, z });
+  }
+}
+function startRaid() {
+  raidN++;
+  const n = LOWQ ? 2 : 3, a = rand() * 6.28, dx = -Math.cos(a), dz = -Math.sin(a), alt = Math.max(TOPY + 12, 52);
+  for (let k = 0; k < n; k++) {
+    const side = (k - (n - 1) / 2) * 14, back = Math.abs(k - (n - 1) / 2) * 10;
+    const pos = new THREE.Vector3(Math.cos(a) * (170 + back) - dz * side, alt + rr(-2, 2), Math.sin(a) * (170 + back) + dx * side);
+    const g = makeBomber(); g.scale.setScalar(0.8); scene.add(g);
+    const R = { g, pos, vel: new THREE.Vector3(dx * 20, 0, dz * 20), rad: 6, hp: 26, bombs: 10, bombT: 0 };
+    R.hit = p => { R.hp -= p; if (R.hp <= 0 && raiders.includes(R)) { raiders.splice(raiders.indexOf(R), 1); unregisterAircraft(R); addFaller(g, R.pos.clone(), R.vel.clone().setY(-3), 4, 6, null); toast('🔥 Bomber shot down!', 'raiderdown', 2); } };
+    registerAircraft(R); raiders.push(R);
+  }
+  toast('🚨 AIR RAID! Bombers over London!', 'raid', 5);
+}
+function updateBlitz(dt) {
+  raidT -= dt;
+  if (raidT <= 0 && raiders.length < (LOWQ ? 4 : 6)) { startRaid(); raidT = rr(28, 40); }
+  for (let k = raiders.length - 1; k >= 0; k--) {
+    const R = raiders[k];
+    R.pos.addScaledVector(R.vel, dt);
+    R.g.position.copy(R.pos); R.g.rotation.set(0, Math.atan2(R.vel.x, R.vel.z), 0);
+    const over = Math.abs(R.pos.x) < 70 && Math.abs(R.pos.z) < 70;
+    R.bombT -= dt;
+    if (over && R.bombs > 0 && R.bombT <= 0) {
+      R.bombT = rr(0.45, 0.8); R.bombs--;
+      addProjectile('bomb', bombMesh(0.8), R.pos.x, R.pos.y - 1.5, R.pos.z, R.vel.x * 0.5, -1, R.vel.z * 0.5, 20, R);
+    }
+    // flak bursting around the formation
+    if (over && rand() < dt * 2.5) {
+      smoke(R.pos.x + rr(-8, 8), R.pos.y + rr(-3, 5), R.pos.z + rr(-8, 8), 0, 0.3, 0, rr(1.2, 2), 0.6, 2, 0x1a1a1a, 0x3a3a3a, 0.4);
+      if (rand() < 0.06) R.hit(9);
+    }
+    if (R.pos.length() > 260) { scene.remove(R.g); unregisterAircraft(R); raiders.splice(k, 1); }
+  }
+  for (const B of balloons) { B.pos.y = B.alt + Math.sin(time * 0.6 + B.ph) * 0.6; B.g.rotation.y += dt * 0.05; }
+  // searchlights wander, and lock onto bombers that come near
+  for (const L of searchlights) {
+    let yaw = L.yaw + Math.sin(time * 0.25 + L.ph) * 1.2, tilt = L.tilt + Math.sin(time * 0.4 + L.ph * 2) * 0.12;
+    let near = null, bd = 140;
+    for (const R of raiders) { const d = Math.hypot(R.pos.x - L.x, R.pos.z - L.z); if (d < bd) { bd = d; near = R; } }
+    if (near) { yaw = Math.atan2(near.pos.x - L.x, near.pos.z - L.z); tilt = Math.atan2(bd, near.pos.y - L.m.position.y); }
+    L.cy = L.cy === undefined ? yaw : L.cy + Math.atan2(Math.sin(yaw - L.cy), Math.cos(yaw - L.cy)) * Math.min(1, dt * 2);
+    L.ct = L.ct === undefined ? tilt : L.ct + (tilt - L.ct) * Math.min(1, dt * 2);
+    L.m.rotation.set(0, 0, 0); L.m.rotateY(L.cy); L.m.rotateX(L.ct);
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Midway: the big-gun ships trade long-range salvos across the gap
+// ---------------------------------------------------------------------------
+function updateMidway(dt) {
+  for (const b of ships) {
+    if (b.sunk || b.sinkQueued || !b.side || !/dread|fast|super|bcruiser|cruiser/.test(b.ship)) continue;
+    b.duelT = (b.duelT === undefined ? rr(4, 12) : b.duelT) - dt;
+    if (b.duelT > 0) continue;
+    b.duelT = rr(7, 11);
+    const foes = ships.filter(o => o.side && o.side !== b.side && !o.sunk && !o.sinkQueued);
+    if (!foes.length) continue;
+    const T = pickOne(foes);
+    shipSalvo(b, T.cx + rr(-8, 8), 4, T.cz, 4, 0, 0, 11);
+    toast('💥 The battleships are exchanging fire!', 'duel', 15);
+  }
+}
+
+// ---------------------------------------------------------------------------
+function initWW2() {
+  if (MAPT === 'blitz') initBlitz();
+  if (MAPT === 'dday') toast('🪖 D-Day — the landings are under way', 'ddayintro', 3);
+}
+function updateWW2(dt) {
+  if (MAPT === 'dday') updateDDay(dt);
+  else if (MAPT === 'blitz') updateBlitz(dt);
+  else if (MAPT === 'midway') updateMidway(dt);
+}

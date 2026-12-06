@@ -173,6 +173,8 @@
     <div class="cards" id="mTypes"></div>
     <h2 id="mNavyH">Navy</h2>
     <div class="cards" id="mNavy"></div>
+    <h2 id="mWW2H">World War II</h2>
+    <div class="cards" id="mWW2"></div>
     <h2>Size</h2>
     <div class="cards" id="mSizes"></div>
     <h2>Celebration</h2>
@@ -203,7 +205,7 @@ window.THREE = THREE; window.mergeGeometries = mergeGeometries;
 // game scripts share one global scope and run in this order
 // on a local dev server, never reuse a cached script
 const bust = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? '?t=' + Date.now() : '';
-for (const f of ['core', 'fleet', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'air', 'extras', 'ambience', 'ui', 'main']) {
+for (const f of ['core', 'fleet', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'air', 'extras', 'ww2', 'ambience', 'ui', 'main']) {
   const s = document.createElement('script'); s.src = 'js/' + f + '.js' + bust; s.async = false; document.body.appendChild(s);
 }
 </script>

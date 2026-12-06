@@ -8,7 +8,7 @@ The game is an offline-capable PWA. Players keep whatever `sw.js` cached until i
 - CI (`.github/workflows/pages.yml`) also stamps `VERSION` with the commit SHA on deploy. Bump it by hand anyway, so local `?sw` testing and forks behave the same way.
 
 ## Layout
-- Plain classic scripts that share one global scope. `index.html` loads them in this order: core, fleet, terrain, city, fx, physics, people, traffic, weapons, disasters, apache, air, extras, ambience, ui, main.
+- Plain classic scripts that share one global scope. `index.html` loads them in this order: core, fleet, terrain, city, fx, physics, people, traffic, weapons, disasters, apache, air, extras, ww2, ambience, ui, main.
   - Top-level code may only use names from earlier files.
   - Code inside functions can call anything.
 - Three.js r160 is vendored in `js/vendor/`. There is no build step.

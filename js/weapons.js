@@ -40,9 +40,9 @@ function addProjectile(kind, mesh, x, y, z, vx, vy, vz, g, src, extra) {
 function projectileImpact(p) {
   switch (p.kind) {
     case 'missile': explode(p.x, p.y, p.z, 4.6, 17, { fire: true }); break;
-    case 'bomb': explode(p.x, p.y, p.z, 5.6, 19, { fire: true }); break;
+    case 'bomb': explode(p.x, p.y, p.z, 5.6, 19, { fire: true }); if (p.dive) diveBombHit(p.x, p.z); break;
     case 'shell': explode(p.x, p.y, p.z, 2.2, 10, { src: p.src, noCrater: true }); break;
-    case 'nshell': explode(p.x, p.y, p.z, 2.4, 9, { noCrater: true }); if (waterSurf(p.x, p.z) > p.y - 0.6) splash(p.x, waterSurf(p.x, p.z), p.z, 22, 1.3); break;
+    case 'nshell': explode(p.x, p.y, p.z, p.power ? 3 : 2.4, p.power || 9, { noCrater: !p.power }); if (waterSurf(p.x, p.z) > p.y - 0.6) splash(p.x, waterSurf(p.x, p.z), p.z, 22, 1.3); break;
     case 'hellfire': explode(p.x, p.y, p.z, 3.8, 16, { fire: true, src: 'heli' }); break;
     case 'round': explode(p.x, p.y, p.z, 1.1, 7, { src: 'heli', noCrater: true, noScorch: rand() < 0.6 }); break;
     case 'meteor': meteorImpact(p); break;
@@ -79,8 +79,9 @@ function updateProjectiles(dt) {
         }
       }
       if (hit) break;
-      if (AIRCRAFT.length && p.kind !== 'nuke' && p.kind !== 'meteor' && aircraftAt(p.x, p.y, p.z, 0.3)) {
-        if (p.kind === 'bullet') { aircraftAt(p.x, p.y, p.z, 0.3).hit(0.8); hit = true; break; }
+      const ac = AIRCRAFT.length && p.kind !== 'nuke' && p.kind !== 'meteor' ? aircraftAt(p.x, p.y, p.z, 0.3) : null;
+      if (ac && ac !== p.src) {
+        if (p.kind === 'bullet') { ac.hit(0.8); hit = true; break; }
         projectileImpact(p); hit = true; break;
       }
       if (p.kind === 'bullet') {

@@ -379,7 +379,7 @@ function updateEvac(dt) {
 }
 // initial pedestrians (called from main.js once every system is loaded)
 function spawnInitialPeople() {
-  if (NAVY) spawnCrews();
+  if (NAVY || MAPT === 'dday') spawnCrews();
   if (OPEN_SEA) return;
   const N = Math.round((PLANET.domes ? 520 : 1150) * SZ.peds * QUALITY.people);
   for (let n = 0, tries = 0; n < N && tries < N * 20; tries++) {

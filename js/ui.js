@@ -313,7 +313,7 @@ function updatePilotUi() {
 // ---------------------------------------------------------------------------
 let menuOpen = false, firstMenu = true;
 const menuEl = $('menu');
-const pick = { loc: LOC, type: TYPE, size: SIZE, fest: FEST, q: QUALITY.pick };
+const pick = { loc: LOC, type: MAPT, size: SIZE, fest: FEST, q: QUALITY.pick };
 const FLEET_SIZES = { farm: ['🚤', 'Patrol', 'A few ships'], village: ['⚓', 'Squadron', 'A handful of ships'], town: ['🚢', 'Fleet', 'A full fleet'], mega: ['🌊', 'Armada', 'Ships as far as you can see'] };
 function renderMenu() {
   const locs = $('mLocs'), types = $('mTypes');
@@ -321,17 +321,17 @@ function renderMenu() {
   for (const [id, L] of Object.entries(LOCATIONS)) {
     const b = document.createElement('button'); b.className = 'card' + (pick.loc === id ? ' on' : '');
     b.innerHTML = `<span class="big">${L.icon}</span><b>${L.name}</b><small>${id === 'earth' ? 'Oceans, rivers, open air' : id === 'moon' ? 'Low gravity · glass biodomes' : 'Red dust · glass biodomes'}</small>`;
-    b.onclick = () => { pick.loc = id; if (id !== 'earth' && CITY_TYPES[pick.type].navy) pick.type = 'coastal'; renderMenu(); };
+    b.onclick = () => { pick.loc = id; if (id !== 'earth' && (CITY_TYPES[pick.type].navy || CITY_TYPES[pick.type].ww2)) pick.type = 'coastal'; renderMenu(); };
     locs.appendChild(b);
   }
-  const navyEl = $('mNavy'); navyEl.innerHTML = '';
-  $('mNavyH').style.display = navyEl.style.display = LOCATIONS[pick.loc].water ? '' : 'none';
+  const navyEl = $('mNavy'), ww2El = $('mWW2'); navyEl.innerHTML = ww2El.innerHTML = '';
+  $('mNavyH').style.display = navyEl.style.display = $('mWW2H').style.display = ww2El.style.display = LOCATIONS[pick.loc].water ? '' : 'none';
   for (const [id, T] of Object.entries(CITY_TYPES)) {
-    if (T.navy) {
+    if (T.navy || T.ww2) {
       const b = document.createElement('button'); b.className = 'card' + (pick.type === id ? ' on' : '');
       b.innerHTML = `<span class="big">${T.icon}</span><b>${T.name}</b><small>${T.desc}</small>`;
       b.onclick = () => { pick.type = id; renderMenu(); };
-      navyEl.appendChild(b); continue;
+      (T.ww2 ? ww2El : navyEl).appendChild(b); continue;
     }
     const nm = LOCATIONS[pick.loc].water ? T.name : T.alt[pick.loc];
     const b = document.createElement('button'); b.className = 'card' + (pick.type === id ? ' on' : '');
@@ -364,7 +364,7 @@ function renderMenu() {
     b.onclick = () => { pick.q = id; renderMenu(); };
     qEl.appendChild(b);
   }
-  const same = pick.loc === LOC && pick.type === TYPE && pick.size === SIZE && pick.fest === FEST && pick.q === QUALITY.pick;
+  const same = pick.loc === LOC && pick.type === MAPT && pick.size === SIZE && pick.fest === FEST && pick.q === QUALITY.pick;
   $('mGo').textContent = firstMenu && same ? 'Start destroying' : 'Build this city';
   $('mResume').style.display = firstMenu ? 'none' : '';
 }
@@ -372,7 +372,7 @@ function openMenu() { menuOpen = true; renderMenu(); menuEl.classList.add('on');
 function closeMenu() { menuOpen = false; firstMenu = false; menuEl.classList.remove('on'); }
 $('mGo').onclick = () => {
   initAudio();
-  const same = pick.loc === LOC && pick.type === TYPE && pick.size === SIZE && pick.fest === FEST && pick.q === QUALITY.pick;
+  const same = pick.loc === LOC && pick.type === MAPT && pick.size === SIZE && pick.fest === FEST && pick.q === QUALITY.pick;
   try { localStorage.setItem('cityboy.quality', pick.q); } catch (e) { }
   if (firstMenu && same) { closeMenu(); updateHint(); return; }
   saveSettings(pick.loc, pick.type, pick.size, pick.fest);
@@ -380,13 +380,13 @@ $('mGo').onclick = () => {
   setTimeout(() => location.replace(location.pathname), 30);
 };
 $('mResume').onclick = closeMenu;
-$('cityName').textContent = TYPE === 'harbor' ? `🌺 Pearl Harbor naval base${FEST !== 'none' ? ' ' + FESTS[FEST].icon : ''}` : NAVY ? `🌊 ${typeName()} · ${FLEET_SIZES[SIZE][1].toLowerCase()}${FEST !== 'none' ? ' ' + FESTS[FEST].icon : ''}` : `${PLANET.icon} ${typeName()} ${sizeName().toLowerCase()} · ${PLANET.name}${FEST !== 'none' ? ' ' + FESTS[FEST].icon : ''}`;
+$('cityName').textContent = WW2 ? `${CITY_TYPES[MAPT].title}${FEST !== 'none' ? ' ' + FESTS[FEST].icon : ''}` : NAVY ? `🌊 ${typeName()} · ${FLEET_SIZES[SIZE][1].toLowerCase()}${FEST !== 'none' ? ' ' + FESTS[FEST].icon : ''}` : `${PLANET.icon} ${typeName()} ${sizeName().toLowerCase()} · ${PLANET.name}${FEST !== 'none' ? ' ' + FESTS[FEST].icon : ''}`;
 
 // ---------------------------------------------------------------------------
 //  HUD
 // ---------------------------------------------------------------------------
 const sPop = $('sPop'), sDead = $('sDead'), sBld = $('sBld'), sDmg = $('sDmg'), sBar = $('sBar');
-let realBuildings = buildings.filter(b => b.kind !== 'bridge').length;
+let realBuildings = buildings.filter(b => b.kind !== 'bridge' && b.kind !== 'obstacle').length;
 function fmtMoney(v) { return v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : '$' + Math.round(v / 1e3) + 'K'; }
 function updateHud() {
   let occTotal = 0; for (const b of buildings) occTotal += b.occ;

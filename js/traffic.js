@@ -333,7 +333,7 @@ function spawnBoat(kind, x, z) {
 function initBoats() {
   if (!HAS_WATER) return;
   const big = TYPE === 'coastal' || TYPE === 'island';
-  const plan = NAVY ? (TYPE === 'sail' ? ['sail', 'sail', 'sail', 'sail'] : TYPE === 'harbor' ? ['speed', 'speed', 'ferry', 'speed', 'sail'] : ['speed', 'speed', 'speed', 'speed', 'speed', 'speed'])
+  const plan = MAPT === 'dday' ? [] : NAVY ? (TYPE === 'sail' ? ['sail', 'sail', 'sail', 'sail'] : TYPE === 'harbor' ? ['speed', 'speed', 'ferry', 'speed', 'sail'] : ['speed', 'speed', 'speed', 'speed', 'speed', 'speed'])
     : big ? ['cruise', 'laker', 'cargo', 'cargo', 'ferry', 'ferry', 'sail', 'sail', 'sail', 'sail', 'speed', 'speed', 'speed', 'speed', 'speed']
     : TYPE === 'river' ? ['laker', 'speed', 'speed', 'sail', 'sail', 'speed', 'sail', 'speed'] : ['sail', 'speed', 'sail', 'speed'];
   for (const kind of plan) {

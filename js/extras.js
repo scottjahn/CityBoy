@@ -1002,12 +1002,17 @@ function updateDestroyers(dt) {
 //  They count as aircraft, so your own missiles and laser can knock them down.
 // ---------------------------------------------------------------------------
 const jets = [];
-function makeFighter() {
-  const g = new THREE.Group(), body = lam(0x8d969e), dk = lam(0x3b4249);
+function makeFighter(side) {
+  const g = new THREE.Group(), body = lam(side === 'us' ? 0x4d6a86 : side === 'jp' ? 0xc4c2b0 : 0x8d969e), dk = lam(0x3b4249);
+  if (side) {   // WW2: a propeller plane
+    const prop = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.05, 14), new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.35, depthWrite: false }));
+    prop.rotation.x = Math.PI / 2; prop.position.z = 3.5; g.add(prop);
+    const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.45, 0.6, 10), dk); cowl.rotation.x = Math.PI / 2; cowl.position.z = 3.1; g.add(cowl);
+  }
   const f = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 4.4), body); g.add(f);
   const n = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.3, 6), body); n.rotation.x = Math.PI / 2; n.position.z = 2.8; g.add(n);
   const c = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 1.1), lam(0x2a4a66)); c.position.set(0, 0.42, 1.1); g.add(c);
-  const w = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 1.6), body); w.position.z = -0.3; g.add(w);
+  const w = new THREE.Mesh(new THREE.BoxGeometry(side ? 5.4 : 4.2, 0.1, 1.6), body); w.position.z = side ? 0.4 : -0.3; g.add(w);
   const t = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.7), body); t.position.z = -1.9; g.add(t);
   for (const x of [-0.35, 0.35]) { const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.9, 0.8), dk); fin.position.set(x, 0.55, -1.8); fin.rotation.z = x * 0.6; g.add(fin); }
   const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.3, 8), dk); ex.rotation.x = Math.PI / 2; ex.position.z = -2.3; g.add(ex);
@@ -1015,17 +1020,19 @@ function makeFighter() {
   return shadowAll(g);
 }
 const carrierDir = b => b.axis === 'x' ? [b.sgn, 0] : [0, b.sgn];
+const carrierDirOf = carrierDir;   // any ship's bow direction
 const DECK_Y = 6.45;
-function launchJet(b) {
+function launchJet(b, mission = 'asw') {
   const [dx, dz] = carrierDir(b), L = SHIP_TYPES.carrier.L;
-  const g = makeFighter(); scene.add(g);
+  const g = makeFighter(b.side); scene.add(g);
   const pos = new THREE.Vector3(b.cx - dx * L * 0.2, DECK_Y, b.cz - dz * L * 0.2);
-  const J = { g, pos, h: Math.atan2(dz, dx), spd: 4, st: 'cat', run: 0, home: b, ammo: 2, cool: 0, pass: 0, climb: 0, rad: 2, hp: 6, roll: 0 };
+  const J = { g, pos, h: Math.atan2(dz, dx), spd: 4, st: 'cat', run: 0, home: b, ammo: mission === 'strike' ? 1 : 2, cool: 0, pass: 0, climb: 0, rad: 2, hp: 6, roll: 0, mission, side: b.side, tgt: null, aim: 0 };
   J.hit = p => { J.hp -= p; if (J.hp <= 0 && jets.includes(J)) downJet(J); };
   registerAircraft(J); jets.push(J);
   b.jetsUp = (b.jetsUp || 0) + 1;
   for (let i = 0; i < 6; i++) smoke(pos.x, DECK_Y + 0.3, pos.z, rr(-1, 1), rr(1, 2), rr(-1, 1), rr(1, 2), 0.4, 1.4, 0xffffff, 0xeeeeee, 0.6);   // catapult steam
-  toast('🛩️ Carrier launching jets!', 'jetlaunch', 6);
+  if (mission === 'strike') toast(b.side === 'us' ? '✈️ American dive bombers launching!' : '✈️ Japanese dive bombers launching!', 'strike' + b.side, 8);
+  else toast('🛩️ Carrier launching jets!', 'jetlaunch', 6);
 }
 function removeJet(J) { scene.remove(J.g); unregisterAircraft(J); jets.splice(jets.indexOf(J), 1); if (J.home) J.home.jetsUp = Math.max(0, (J.home.jetsUp || 1) - 1); }
 function downJet(J) {
@@ -1039,7 +1046,9 @@ function updateCarrierJets(dt) {
     if (b.ship !== 'carrier' || b.sunk || b.sinkQueued) continue;
     b.jetT = (b.jetT || 0) - dt;
     if (b.jetT > 0 || (b.jetsUp || 0) >= 2) continue;
-    if (subs.some(s => !s.dead && s.life > 0 && (s.fired || Math.hypot(s.x - b.cx, s.z - b.cz) < 40))) { launchJet(b); b.jetT = 3.5; }
+    if (subs.some(s => !s.dead && s.life > 0 && (s.fired || Math.hypot(s.x - b.cx, s.z - b.cz) < 40))) { launchJet(b); b.jetT = 3.5; continue; }
+    // Midway: keep sending strikes against the enemy fleet
+    if (b.side && (b.jetsUp || 0) < 3 && ships.some(o => o.side && o.side !== b.side && !o.sunk && !o.sinkQueued)) { launchJet(b, 'strike'); b.jetT = rr(5, 8); }
   }
   for (let k = jets.length - 1; k >= 0; k--) {
     const J = jets[k], H = J.home && !J.home.sunk && !J.home.sinkQueued ? J.home : null;
@@ -1047,6 +1056,30 @@ function updateCarrierJets(dt) {
     if (J.st === 'cat') {   // catapult run along the deck, then off the bow
       J.spd = Math.min(32, J.spd + 30 * dt); J.run += J.spd * dt; J.pos.y = DECK_Y;
       if (J.run > SHIP_TYPES.carrier.L * 0.62) J.st = 'fly';
+    } else if (J.st === 'fly' && J.mission === 'strike') {   // dive-bomb an enemy ship
+      const ok = t => t && !t.sunk && !t.sinkQueued;
+      if (!ok(J.tgt) && J.ammo > 0) {
+        let bd2 = 1e9; J.tgt = null;
+        for (const o of ships) if (o.side && o.side !== J.side && ok(o)) { const d = Math.hypot(o.cx - J.pos.x, o.cz - J.pos.z) * (o.ship === 'carrier' ? 0.6 : 1); if (d < bd2) { bd2 = d; J.tgt = o; } }
+        if (J.tgt) J.aim = rr(-0.3, 0.3) * Math.max(J.tgt.w, J.tgt.d);
+      }
+      J.cool -= dt;
+      if (!J.tgt || J.ammo <= 0) { if (J.pass > 0) J.pass -= dt; else J.st = H ? 'home' : 'leave'; }
+      else if (J.pass > 0) J.pass -= dt;
+      else {
+        const T0 = J.tgt, [ax, az] = carrierDirOf(T0), tx = T0.cx + ax * J.aim, tz = T0.cz + az * J.aim, ty = 5;
+        const bd = Math.hypot(tx - J.pos.x, tz - J.pos.z);
+        want = Math.atan2(tz - J.pos.z, tx - J.pos.x);
+        alt = bd < 45 ? 16 : 24;
+        const da = Math.abs(Math.atan2(Math.sin(want - J.h), Math.cos(want - J.h)));
+        if (bd < 26 && bd > 9 && da < 0.25 && J.cool <= 0) {
+          const sx = J.pos.x, sy = J.pos.y - 2.6, sz = J.pos.z, T = 0.8 + bd / 45;
+          const ex = tx + rr(-2.5, 2.5), ez = tz + rr(-2.5, 2.5);
+          addProjectile('bomb', bombMesh(0.55), sx, sy, sz, (ex - sx) / T, (ty - sy) / T + 0.5 * G * T, (ez - sz) / T, G, null, { dive: true });
+          J.ammo--; J.pass = 2.4;
+        }
+        if (bd < 8) J.pass = 1.5;
+      }
     } else if (J.st === 'fly') {
       let S = null, bd = 1e9;
       for (const s of subs) if (!s.dead && s.life > 0) { const d = Math.hypot(s.x - J.pos.x, s.z - J.pos.z); if (d < bd) { bd = d; S = s; } }
@@ -1132,25 +1165,56 @@ function updateShipGuns(dt) {
       continue;
     }
     b.gunT = rr(3.5, 5.5);
-    const spread = Math.max(1.5, 7 - 1.1 * (S.ranged = (S.ranged || 0) + 1));
-    // fire from the deck columns nearest the sub
-    let k0 = b.deckCols[0], kd = 1e9;
-    for (let n = 0; n < 12; n++) { const k = pickOne(b.deckCols), d = Math.hypot(k % MAP + 0.5 - HALF - S.x, ((k / MAP) | 0) + 0.5 - HALF - S.z); if (d < kd) { kd = d; k0 = k; } }
-    for (let n = 0; n < 2; n++) {
-      const sx = k0 % MAP + 0.5 - HALF + rr(-1, 1), sz = ((k0 / MAP) | 0) + 0.5 - HALF + rr(-1, 1), sy = DECK[k0] + 1.5;
-      const T = 0.9 + Math.hypot(S.x - sx, S.z - sz) / 36, g = 20;
-      const tx = S.x + (S.vx || 0) * T + rr(-spread, spread), tz = S.z + (S.vz || 0) * T + rr(-spread, spread);
-      const p = addProjectile('nshell', new THREE.Mesh(shellGeo, PMATS.dark), sx, sy, sz, (tx - sx) / T, (WL - sy) / T + 0.5 * g * T, (tz - sz) / T, g);
-      p.own = b;
-      for (let i = 0; i < 6; i++) fire(sx, sy, sz, rr(-2, 2), rr(1, 3), rr(-2, 2), 0.2, 0.5, 0.9);
-      smoke(sx, sy, sz, 0, 1, 0, 1.4, 0.6, 1.8, 0x888888, 0xcccccc, 0.5);
-    }
-    boom(0.35);
+    shipSalvo(b, S.x, WL, S.z, Math.max(1.5, 7 - 1.1 * (S.ranged = (S.ranged || 0) + 1)), S.vx || 0, S.vz || 0);
     toast('💥 The fleet is firing on the submarine!', 'shipguns', 8);
+  }
+}
+// two shells from the deck guns nearest the target, lobbed to land around (tx, ty, tz), leading a moving target
+function shipSalvo(b, tx0, ty, tz0, spread, vx = 0, vz = 0, power) {
+  let k0 = b.deckCols[0], kd = 1e9;
+  for (let n = 0; n < 12; n++) { const k = pickOne(b.deckCols), d = Math.hypot(k % MAP + 0.5 - HALF - tx0, ((k / MAP) | 0) + 0.5 - HALF - tz0); if (d < kd) { kd = d; k0 = k; } }
+  for (let n = 0; n < 2; n++) {
+    const sx = k0 % MAP + 0.5 - HALF + rr(-1, 1), sz = ((k0 / MAP) | 0) + 0.5 - HALF + rr(-1, 1), sy = DECK[k0] + 1.5;
+    const T = 0.9 + Math.hypot(tx0 - sx, tz0 - sz) / 36, g = 20;
+    const tx = tx0 + vx * T + rr(-spread, spread), tz = tz0 + vz * T + rr(-spread, spread);
+    const p = addProjectile('nshell', new THREE.Mesh(shellGeo, PMATS.dark), sx, sy, sz, (tx - sx) / T, (ty - sy) / T + 0.5 * g * T, (tz - sz) / T, g);
+    p.own = b; if (power) p.power = power;
+    for (let i = 0; i < 6; i++) fire(sx, sy, sz, rr(-2, 2), rr(1, 3), rr(-2, 2), 0.2, 0.5, 0.9);
+    smoke(sx, sy, sz, 0, 1, 0, 1.4, 0.6, 1.8, 0x888888, 0xcccccc, 0.5);
+  }
+  boom(0.35);
+}
+// a dive bomber's hit wrecks a ship from the inside: enough of them and it goes down
+const BOMB_HITS = { carrier: 4, dread: 4, fast: 4, super: 5, bcruiser: 4, cruiser: 3, destroyer: 2, frigate: 2, sub: 1 };
+function diveBombHit(x, z) {
+  const gx = Math.floor(x + HALF), gz = Math.floor(z + HALF);
+  for (const b of ships) {
+    if (b.sunk || b.sinkQueued || gx < b.x0 - 1 || gx > b.x0 + b.w || gz < b.z0 - 1 || gz > b.z0 + b.d) continue;
+    b.bombHits = (b.bombHits || 0) + 1;
+    const need = BOMB_HITS[b.ship] || 3;
+    if (b.bombHits >= need) { b.sinkQueued = true; after(rr(1, 2), () => sinkShip(b)); toast(`🔥 ${b.side === 'us' ? 'American' : b.side === 'jp' ? 'Japanese' : ''} ${b.shipName.toLowerCase()} sinking!`, 'bombsink', 1.5); }
+    else toast(`💥 Bomb hit! (${b.bombHits}/${need})`, 'bombhit', 0.6);
+    return;
+  }
+}
+// Midway: ships put up anti-aircraft fire at enemy planes in range
+function updateFlak(dt) {
+  if (MAPT !== 'midway' || !jets.length) return;
+  for (const b of ships) {
+    if (b.sunk || b.sinkQueued || !b.side) continue;
+    b.flakT = (b.flakT || rr(0, 1)) - dt;
+    if (b.flakT > 0) continue;
+    b.flakT = rr(0.9, 1.5);
+    let J = null, bd = 30;
+    for (const j of jets) if (j.side && j.side !== b.side && j.st !== 'cat') { const d = Math.hypot(j.pos.x - b.cx, j.pos.z - b.cz); if (d < bd) { bd = d; J = j; } }
+    if (!J) continue;
+    for (let i = 0; i < 2; i++) smoke(J.pos.x + rr(-4, 4), J.pos.y + rr(-2, 3), J.pos.z + rr(-4, 4), 0, 0.3, 0, rr(1, 1.6), 0.5, 1.6, 0x1c1c1c, 0x444444, 0.4);
+    if (rand() < 0.04) J.hit(7);
   }
 }
 
 function updateExtras(dt) {
+  updateFlak(dt);
   updateCarrierJets(dt);
   updateCharges(dt);
   updateDestroyers(dt);

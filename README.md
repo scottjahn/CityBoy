@@ -13,8 +13,12 @@ Pick a **location**, **terrain**, **size** and **celebration** from the start me
   - **Battle fleet:** columns of battleships.
   - **Carrier group:** an aircraft carrier with jets on deck, plus cruisers, destroyers, frigates and a submarine.
   - **Age of sail:** navy galleons with white sails face pirate ships with black sails.
-  - **Pearl Harbor:** Battleship Row moored off Ford Island (with its airfield), plus cruisers, destroyers and a sub around the harbor, and a low-rise naval base on shore.
   - On these maps, Size sets the number of ships: patrol, squadron, fleet or armada.
+- **World War II (Earth):**
+  - **Pearl Harbor:** Battleship Row moored off Ford Island (with its airfield), plus cruisers, destroyers and a sub around the harbor, and a low-rise naval base on shore.
+  - **D-Day:** a Normandy beach with steel hedgehogs and a line of concrete bunkers, a stone village inland and battleships offshore. Landing craft keep bringing troops ashore while the bunkers fire on them and the battleships shell the bunkers.
+  - **Midway:** an American and a Japanese task force on either side of a coral atoll. Their carriers keep launching dive bombers at each other's ships, and the ships fire flak back.
+  - **The Blitz:** London at night along the Thames, with barrage balloons and sweeping searchlights. Bomber formations raid every half minute, through bursts of flak.
 - **Size:** farm, village (small houses with pitched roofs and a church), city, mega city (much taller buildings and supertall towers).
 - **Celebration:** Christmas (snow, lights, a giant tree, Santa's sleigh), Halloween (a giant jack-o'-lantern, pumpkins, bats), New Year (fireworks). The default follows the calendar.
 - A full **day / night cycle** with lit windows, street lamps and headlights. Use the 🌗 button or `O` to choose cycle, always day, or always night.

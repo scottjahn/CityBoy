@@ -19,7 +19,11 @@ const CITY_TYPES = {
   fleet:    { name: 'Battle fleet',  icon: '⚓', navy: true, alt: {}, desc: 'Battleships at sea, sailors on deck' },
   carrier:  { name: 'Carrier group', icon: '🛩️', navy: true, alt: {}, desc: 'Aircraft carrier, cruisers, destroyers, a sub' },
   sail:     { name: 'Age of sail',   icon: '🏴‍☠️', navy: true, alt: {}, desc: 'Navy galleons vs. pirate ships' },
-  harbor:   { name: 'Pearl Harbor',  icon: '🌺', navy: true, alt: {}, desc: 'Battleship Row, Ford Island, the naval base' },
+  // World War II: Pearl Harbor is its own map; the others add a scenario on top of a base terrain
+  harbor:   { name: 'Pearl Harbor',  icon: '🌺', navy: true, ww2: true, alt: {}, desc: 'Battleship Row, Ford Island, the naval base', title: '🌺 Pearl Harbor, 1941' },
+  dday:     { name: 'D-Day',         icon: '🪖', ww2: true, base: 'coastal', alt: {}, desc: 'Normandy beach: bunkers, landing craft, battleships', title: '🪖 D-Day · Normandy, 1944' },
+  midway:   { name: 'Midway',        icon: '✈️', ww2: true, navy: true, base: 'fleet', alt: {}, desc: 'Two carrier fleets trade air strikes', title: '✈️ Battle of Midway, 1942' },
+  blitz:    { name: 'The Blitz',     icon: '🌙', ww2: true, base: 'river', alt: {}, desc: 'London at night: air raids, searchlights, balloons', title: '🌙 The Blitz · London, 1940' },
 };
 const CITY_SIZES = {
   farm:    { name: 'Farm',      icon: '🚜', desc: 'Fields, barns, silos and cows',     alt: 'Greenhouse farm' },
@@ -49,7 +53,7 @@ const SETTINGS = (() => {
   let size = q.get('size') || s.size || 'town', fest = q.get('fest') || s.fest || seasonFest();
   if (!LOCATIONS[loc]) loc = 'earth';
   if (!CITY_TYPES[type]) type = 'coastal';
-  if (CITY_TYPES[type].navy) loc = 'earth';   // navy maps need an ocean
+  if (CITY_TYPES[type].navy || CITY_TYPES[type].ww2) loc = 'earth';   // navy and WW2 maps are on Earth
   if (!CITY_SIZES[size]) size = 'town';
   if (!FESTS[fest]) fest = 'none';
   return { loc, type, size, fest };
@@ -57,8 +61,10 @@ const SETTINGS = (() => {
 function saveSettings(loc, type, size, fest) {
   try { localStorage.setItem('cityboy.settings', JSON.stringify({ loc, type, size, fest })); } catch (e) { }
 }
-const LOC = SETTINGS.loc, TYPE = SETTINGS.type, SIZE = SETTINGS.size, FEST = SETTINGS.fest, PLANET = LOCATIONS[LOC];
-const typeName = () => (PLANET.water || !CITY_TYPES[TYPE].alt[LOC] ? CITY_TYPES[TYPE].name : CITY_TYPES[TYPE].alt[LOC]);
+// MAPT is the map picked in the menu; TYPE is the terrain it's built on (a WW2 map reuses a base terrain)
+const LOC = SETTINGS.loc, MAPT = SETTINGS.type, TYPE = CITY_TYPES[MAPT].base || MAPT, SIZE = SETTINGS.size, FEST = SETTINGS.fest, PLANET = LOCATIONS[LOC];
+const WW2 = !!CITY_TYPES[MAPT].ww2;
+const typeName = () => (PLANET.water || !CITY_TYPES[MAPT].alt[LOC] ? CITY_TYPES[MAPT].name : CITY_TYPES[MAPT].alt[LOC]);
 const sizeName = () => (PLANET.domes ? CITY_SIZES[SIZE].alt : CITY_SIZES[SIZE].name);
 // per-size knobs: building height multiplier, how much of the grid is built up, traffic & pedestrians
 const SZ = {
