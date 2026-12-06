@@ -76,6 +76,7 @@ function simulate(dt, rdt) {
   updateExtras(dt);
   updateFleet(dt);
   updateWW2(dt);
+  updateNavyTools(dt);
   updateFires(dt);
   if (dirtyB.size) { const list = [...dirtyB]; dirtyB.clear(); for (const b of list) checkSupport(b); }
   updateThreat(dt);

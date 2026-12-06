@@ -711,6 +711,6 @@ function clearHazards() {
   if (tsu.on) tsu.receding = true;
   if (flood.on) flood.phase = 'fall';
   fires.length = 0;
-  clearExtras(); clearAir(); clearWarPlanes();
+  clearExtras(); clearAir(); clearWarPlanes(); clearNavyTools();
   toast('🧯 All clear', 'clear', 0.5);
 }

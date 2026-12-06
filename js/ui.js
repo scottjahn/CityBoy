@@ -34,6 +34,9 @@ const TOOLS = [
   { id: 'kamikaze', name: 'Kamikaze', icon: '💥', key: '.', r: 6, hint: '<b>Kamikaze</b> — tap a target: a fighter dives straight into it and blows up. Great against ships.' },
   { id: 'paratroopers', name: 'Paratroopers', icon: '🪂', key: '/', r: 8, hint: '<b>Paratroopers</b> — tap a spot: a transport plane flies over and a stick of paratroopers jumps onto it.' },
   { id: 'carpet', name: 'Carpet Bombing', icon: '💣', key: ';', r: 10, hint: '<b>Carpet Bombing</b> — tap a spot: a formation of heavy bombers flies over and lays a strip of bombs through it.' },
+  { id: 'ptboat', name: 'PT Boat', icon: '🚤', key: "'", r: 3.4, water: true, hint: '<b>PT Boat</b> — tap open water: a fast torpedo boat races at the nearest ship, fires torpedoes, breaks away and comes round again.' },
+  { id: 'landing', name: 'Landing Craft', icon: '🪖', key: '\\', r: 4, water: true, hint: '<b>Landing Craft</b> — tap near a beach: three landing craft run onto the shore, drop their ramps and put troops ashore.' },
+  { id: 'pirate', name: 'Pirate Ship', icon: '🏴‍☠️', key: '`', r: 6, water: true, hint: '<b>Pirate Ship</b> — tap open water: a pirate galleon sails close in, turns broadside and fires cannon at the town and any ships.' },
   { id: 'battleship', name: 'Battleship', icon: '⚓', key: 'x', r: 6, water: true, hint: '<b>Battleship</b> — tap deep water to launch a battleship with its crew on deck. Each tap brings a different class; every fifth is an aircraft carrier. Then send in submarines!' },
 ].filter(t => !t.water || HAS_WATER);
 let tool = 'missile';
@@ -45,7 +48,7 @@ for (const t of TOOLS) {
   toolsEl.appendChild(b);
 }
 const hintEl = $('hint');
-const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ], L G J U B K H V I R Y X Z F , . / ;: tools · O: time of day</span>';
+const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ], L G J U B K H V I R Y X Z F , . / ; \' \\ `: tools · O: time of day</span>';
 const CONTROLS_TOUCH = '<span class="ctl">Tap: use tool · Drag: pan · Pinch: zoom · ⟲ ⟳: rotate</span>';
 let hintHideT = 0;
 function setHint(html) {
@@ -143,6 +146,9 @@ function useTool(x, y, z, shift) {
     case 'destroyer': spawnDestroyer(x, z); break;
     case 'battleship': spawnBattleship(x, z); break;
     case 'warplanes': spawnWarplanes(x, z); break;
+    case 'ptboat': spawnPTBoat(x, z); break;
+    case 'landing': spawnLandingCraft(x, z); break;
+    case 'pirate': spawnPirateShip(x, z); break;
     case 'divebomber': spawnStriker('dive', x, z); break;
     case 'kamikaze': spawnStriker('kamikaze', x, z); break;
     case 'paratroopers': spawnParatroopers(x, z); break;

@@ -1,7 +1,7 @@
 // CityBoy service worker: makes the whole game available offline.
 // Bump VERSION every time the game changes (CI also stamps it with the commit SHA on deploy),
 // and add any new file to FILES so it works offline.
-const VERSION = 'v20';
+const VERSION = 'v21';
 const CACHE = 'cityboy-' + VERSION;
 const FILES = [
   './',
@@ -23,6 +23,7 @@ const FILES = [
   'js/air.js',
   'js/extras.js',
   'js/ww2.js',
+  'js/navy.js',
   'js/ambience.js',
   'js/ui.js',
   'js/main.js',

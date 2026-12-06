@@ -205,7 +205,7 @@ window.THREE = THREE; window.mergeGeometries = mergeGeometries;
 // game scripts share one global scope and run in this order
 // on a local dev server, never reuse a cached script
 const bust = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? '?t=' + Date.now() : '';
-for (const f of ['core', 'fleet', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'air', 'extras', 'ww2', 'ambience', 'ui', 'main']) {
+for (const f of ['core', 'fleet', 'terrain', 'city', 'fx', 'physics', 'people', 'traffic', 'weapons', 'disasters', 'apache', 'air', 'extras', 'ww2', 'navy', 'ambience', 'ui', 'main']) {
   const s = document.createElement('script'); s.src = 'js/' + f + '.js' + bust; s.async = false; document.body.appendChild(s);
 }
 </script>
