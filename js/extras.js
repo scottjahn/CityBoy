@@ -1003,7 +1003,7 @@ function updateDestroyers(dt) {
 // ---------------------------------------------------------------------------
 const jets = [];
 function makeFighter(side) {
-  const g = new THREE.Group(), body = lam(side === 'us' ? 0x4d6a86 : side === 'jp' ? 0xc4c2b0 : 0x8d969e), dk = lam(0x3b4249);
+  const g = new THREE.Group(), body = lam({ us: 0x4d6a86, jp: 0xc4c2b0, allied: 0x55603a, axis: 0x6f7a6e }[side] || 0x8d969e), dk = lam(0x3b4249);
   if (side) {   // WW2: a propeller plane
     const prop = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.05, 14), new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.35, depthWrite: false }));
     prop.rotation.x = Math.PI / 2; prop.position.z = 3.5; g.add(prop);

@@ -2,6 +2,7 @@
 // D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
 // Paratroopers jump from transport planes and float down behind the bunker line.
 // Gliders are towed in behind the transports, cast off, land on a clear strip inland and unload a squad.
+// Fighters: Allied ones strafe the bunkers, German ones go after the transports and troops, and they dogfight.
 // The Blitz: London at night — bomber raids, searchlights, barrage balloons and flak.
 // (Midway's air strikes live with the carrier jets in extras.js; the WW2 maps themselves are built in fleet.js.)
 'use strict';
@@ -323,6 +324,129 @@ function updateParatroopers(dt) {
     }
   }
 }
+// Fighters: Allied fighters with invasion stripes come in off the sea to strafe and bomb the bunkers;
+// German fighters come from inland after the transports, gliders and troops, and the two sides dogfight.
+const fighters = [], tracers = [];
+let allyT = 5, axisT = 30;
+function makeWW2Fighter(side) {
+  const g = makeFighter(side);
+  if (side === 'allied') {
+    const wh = lam(0xe8e8e0), bk = lam(0x1a1a1a);
+    for (const s of [-1, 1]) for (let n = 0; n < 5; n++) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 1.62), n % 2 ? bk : wh); st.position.set(s * (1.1 + n * 0.3), 0, 0.4); g.add(st); }
+  } else {
+    const ye = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.47, 0.62, 10), lam(0xd8b020)); ye.rotation.x = Math.PI / 2; ye.position.z = 3.1; g.add(ye);
+  }
+  return g;
+}
+function spawnFighter(side, z, k) {
+  const g = makeWW2Fighter(side); scene.add(g);
+  const sx = side === 'allied' ? -1 : 1;
+  const F = { g, side, pos: new THREE.Vector3(sx * (HALF + 110 + k * 10), 30 + rr(-3, 3), z + k * 8), h: sx > 0 ? Math.PI : 0, spd: 26, rad: 2, hp: 6,
+    st: 'hunt', life: rr(50, 70), gunT: 0, bomb: side === 'allied' ? 1 : 0, pass: 0, tgt: null, roll: 0, runT: 0 };
+  F.hit = p => { F.hp -= p; if (F.hp <= 0) downFighter(F); };
+  registerAircraft(F); fighters.push(F);
+}
+function downFighter(F) {
+  const k = fighters.indexOf(F); if (k < 0) return;
+  fighters.splice(k, 1); unregisterAircraft(F);
+  addFaller(F.g, F.pos.clone(), new THREE.Vector3(Math.cos(F.h) * F.spd * 0.7, -5, Math.sin(F.h) * F.spd * 0.7), 2, 3, null);
+  toast(F.side === 'allied' ? '💥 Allied fighter shot down!' : '💥 German fighter shot down!', 'ftrdown' + F.side, 1.5);
+}
+// fly toward a point: turn at a fighter's rate, climb or dive toward its height
+function steerFighter(F, tx, ty, tz, dt, rate = 1.5) {
+  const want = Math.atan2(tz - F.pos.z, tx - F.pos.x), d = angDiff(want, F.h), turn = clamp(d, -rate * dt, rate * dt);
+  F.h += turn; F.roll += (clamp(-d * 1.2, -1.1, 1.1) - F.roll) * Math.min(1, dt * 4);
+  F.pos.y += clamp(ty - F.pos.y, -14 * dt, 10 * dt);
+  return d;
+}
+function fireTracer(F, aim) {
+  const o = new THREE.Vector3(Math.cos(F.h) * 3, 0, Math.sin(F.h) * 3).add(F.pos);
+  const v = aim.clone().sub(o).normalize().multiplyScalar(90);
+  const m = new THREE.Mesh(bulletGeo, PMATS.tracer); m.position.copy(o); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize()); scene.add(m);
+  tracers.push({ m, v, t: 0.35 });
+}
+function airTargets(side) {
+  if (side === 'allied') return fighters.filter(f => f.side === 'axis');
+  return [...fighters.filter(f => f.side === 'allied'), ...transports, ...gliders.filter(G => G.st === 'tow' || G.st === 'glide')];
+}
+function updateFighters(dt) {
+  allyT -= dt; axisT -= dt;
+  const nAlly = fighters.filter(f => f.side === 'allied').length, nAxis = fighters.length - nAlly;
+  if (allyT <= 0 && nAlly < (LOWQ ? 2 : 4)) {
+    const z = rr(-40, 40); for (let k = 0; k < (LOWQ ? 1 : 2); k++) spawnFighter('allied', z, k);
+    allyT = rr(25, 35); toast('✈️ Allied fighters over the beach!', 'allyftr', 10);
+  }
+  if (axisT <= 0 && nAxis < (LOWQ ? 1 : 2)) {
+    const z = rr(-40, 40); for (let k = 0; k < (LOWQ ? 1 : 2); k++) spawnFighter('axis', z, k);
+    axisT = rr(40, 60); toast('⚠️ German fighters inbound!', 'axisftr', 10);
+  }
+  for (let k = fighters.length - 1; k >= 0; k--) {
+    const F = fighters[k];
+    F.life -= dt; F.gunT -= dt;
+    // out of fuel: head home and climb away
+    if (F.life <= 0 && F.st !== 'leave') F.st = 'leave';
+    if (F.st === 'leave') {
+      const hx = F.side === 'allied' ? -400 : 400;
+      steerFighter(F, hx, 45, F.pos.z, dt);
+      if (Math.abs(F.pos.x) > HALF + 140) { scene.remove(F.g); unregisterAircraft(F); fighters.splice(k, 1); continue; }
+    } else {
+      // enemy aircraft come first: dogfight
+      const air = airTargets(F.side);
+      if (F.tgt && !air.includes(F.tgt)) F.tgt = null;
+      if (!F.tgt && air.length) { let bd = 140; for (const a of air) { const d = a.pos.distanceTo(F.pos); if (d < bd) { bd = d; F.tgt = a; } } }
+      if (F.tgt) {
+        const T = F.tgt, d = T.pos.distanceTo(F.pos);
+        const off = steerFighter(F, T.pos.x, T.pos.y, T.pos.z, dt, 1.9);
+        if (Math.abs(off) < 0.2 && d < 40 && F.gunT <= 0) {
+          F.gunT = 0.09; fireTracer(F, T.pos.clone().add(new THREE.Vector3(rr(-1, 1), rr(-0.5, 0.5), rr(-1, 1))));
+          if (rand() < 0.22) T.hit(1);
+          if (rand() < 0.05) tick();
+        }
+      } else {
+        // ground attack: Allied fighters go for the bunkers, German ones for the troops on the beach
+        let gx, gy, gz;
+        if (F.side === 'allied') {
+          const live = liveBunkers();
+          if (live.length) { if (!F.gnd || !live.includes(F.gnd)) F.gnd = pickOne(live); gx = F.gnd.cx; gy = F.gnd.base + 2; gz = F.gnd.cz; }
+        } else if (soldiers.length) {
+          if (F.gnd === undefined || !isWalker(pSt[F.gnd]) || !soldiers.includes(F.gnd)) F.gnd = pickOne(soldiers);
+          gx = pX[F.gnd]; gy = pY[F.gnd] + 0.5; gz = pZ[F.gnd];
+        }
+        if (gx === undefined) { steerFighter(F, Math.cos(time * 0.3 + k) * 40, 30, Math.sin(time * 0.3 + k) * 40, dt); }
+        else {
+          const hd = Math.hypot(gx - F.pos.x, gz - F.pos.z);
+          if (F.st === 'pull') {   // climb out and come round for another pass
+            F.runT -= dt; steerFighter(F, F.pos.x + Math.cos(F.h) * 50, 30, F.pos.z + Math.sin(F.h) * 50, dt);
+            if (F.runT <= 0) F.st = 'hunt';
+          } else {
+            const off = steerFighter(F, gx, hd > 45 ? 26 : Math.max(gy + 6, groundAt(F.pos.x, F.pos.z) + 7), gz, dt, 1.3);
+            if (Math.abs(off) < 0.25 && hd < 38 && hd > 6 && F.gunT <= 0) {
+              F.gunT = 0.08;
+              const o = new THREE.Vector3(Math.cos(F.h) * 3, 0, Math.sin(F.h) * 3).add(F.pos);
+              const v = new THREE.Vector3(gx + rr(-1.2, 1.2) - o.x, gy - o.y, gz + rr(-1.2, 1.2) - o.z).normalize().multiplyScalar(90);
+              addProjectile('bullet', new THREE.Mesh(bulletGeo, PMATS.tracer), o.x, o.y, o.z, v.x, v.y, v.z, 0, F);
+            }
+            if (hd < 9 || Math.abs(off) > 2.2 && hd < 20) {
+              if (F.bomb > 0 && hd < 9) { F.bomb--; addProjectile('bomb', bombMesh(0.6), F.pos.x, F.pos.y - 0.8, F.pos.z, Math.cos(F.h) * 10, -2, Math.sin(F.h) * 10, 20, F); }
+              F.st = 'pull'; F.runT = rr(3, 4.5); F.pass++;
+              if (F.side === 'allied' && F.pass === 1) toast('✈️ Fighters strafing the bunkers!', 'strafe', 12);
+            }
+          }
+        }
+      }
+    }
+    F.pos.x += Math.cos(F.h) * F.spd * dt; F.pos.z += Math.sin(F.h) * F.spd * dt;
+    // don't fly into the ground or the buildings
+    const floor = groundAt(F.pos.x, F.pos.z) + 4;
+    if (F.pos.y < floor) F.pos.y = floor;
+    if (cellAt(F.pos.x, F.pos.y, F.pos.z) >= 0) { explode(F.pos.x, F.pos.y, F.pos.z, 2.5, 8, { fire: true }); downFighter(F); continue; }
+    F.g.position.copy(F.pos); F.g.rotation.set(0, Math.PI / 2 - F.h, F.roll);
+  }
+  for (let k = tracers.length - 1; k >= 0; k--) {
+    const T = tracers[k]; T.t -= dt; T.m.position.addScaledVector(T.v, dt);
+    if (T.t <= 0) { scene.remove(T.m); tracers.splice(k, 1); }
+  }
+}
 function soldierUp(i) {
   if (i < 0) return;
   personMesh.setColorAt(i, tmpC.setHex(pickOne(OLIVE))); personColorDirty = true;
@@ -362,6 +486,7 @@ function updateDDay(dt) {
     if (C.st !== 'land' && rand() < dt * 6) spawnFx(smokePool, C.x - 3.5, ws + 0.05, C.z + rr(-1, 1), rr(-0.5, 0.5), rr(0.2, 0.6), rr(-0.5, 0.5), rr(0.8, 1.4), 0.4, 1, 0xffffff, 0xd8eef8, 0.7, 0);
   }
   updateParatroopers(dt);
+  updateFighters(dt);
   // soldiers push inland; walkers that strayed back toward the sea turn around
   for (let k = soldiers.length - 1; k >= 0; k--) {
     const i = soldiers[k];
