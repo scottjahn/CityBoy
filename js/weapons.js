@@ -42,6 +42,7 @@ function projectileImpact(p) {
     case 'missile': explode(p.x, p.y, p.z, 4.6, 17, { fire: true }); break;
     case 'bomb': explode(p.x, p.y, p.z, 5.6, 19, { fire: true }); break;
     case 'shell': explode(p.x, p.y, p.z, 2.2, 10, { src: p.src, noCrater: true }); break;
+    case 'nshell': explode(p.x, p.y, p.z, 2.4, 9, { noCrater: true }); if (waterSurf(p.x, p.z) > p.y - 0.6) splash(p.x, waterSurf(p.x, p.z), p.z, 22, 1.3); break;
     case 'hellfire': explode(p.x, p.y, p.z, 3.8, 16, { fire: true, src: 'heli' }); break;
     case 'round': explode(p.x, p.y, p.z, 1.1, 7, { src: 'heli', noCrater: true, noScorch: rand() < 0.6 }); break;
     case 'meteor': meteorImpact(p); break;
@@ -96,7 +97,7 @@ function updateProjectiles(dt) {
           hit = true;
         }
         for (const c2 of cars) if (c2.st === 0 && Math.abs(c2.x - p.x) < 0.8 && Math.abs(c2.z - p.z) < 1 && p.y - c2.y < 1.3 && rand() < 0.05) wreckCar(c2, 0, 2, 0);
-      } else if (c >= 0 || grounded) { projectileImpact(p); hit = true; }
+      } else if ((c >= 0 && !(p.own && CB[c] === p.own.id)) || grounded) { projectileImpact(p); hit = true; }   // ship guns clear their own superstructure
       else if (p.kind !== 'round' && p.kind !== 'shell' && waterSurf(p.x, p.z) > p.y && HAS_WATER) { projectileImpact(p); hit = true; }
     }
     if (hit || p.t > 16 || p.y < -60) { scene.remove(p.mesh); projectiles.splice(k, 1); continue; }

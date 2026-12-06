@@ -791,7 +791,7 @@ function spawnSub(x, z) {
   if (subDepth(x, z) < 1.5 || cellAt(x, WL + 0.3, z) >= 0) return toast('🌊 Submarines need open water', 'subwater', 1);
   if (subs.length >= 4) { const o = subs.shift(); scene.remove(o.g); }
   const g = makeSub(); scene.add(g);
-  const S = { g, x, z, h: rand() * 6.28, hp: 100, reload: 2.5, tg: null, retarget: 0, life: 120, dead: 0, bob: rand() * 6, side: rand() < 0.5 ? 1 : -1 };
+  const S = { g, x, z, h: rand() * 6.28, hp: 160, reload: 2.5, tg: null, retarget: 0, life: 120, dead: 0, bob: rand() * 6, side: rand() < 0.5 ? 1 : -1 };
   S.tg = subTarget(S); if (S.tg) S.h = Math.atan2(subTZ(S) - z, subTX(S) - x);
   subs.push(S);
   splash(x, WL, z, 14, 1.2);
@@ -846,7 +846,7 @@ function updateSubs(dt) {
     if (fire && S.reload <= 0 && Math.abs(da) < 0.35) {
       const tx = subTX(S), tz = subTZ(S);
       fireTorpedoes(S.x + Math.cos(S.h) * 8, S.z + Math.sin(S.h) * 8, tx, tz, S.tg, 2);
-      S.reload = rr(5, 7);
+      S.reload = rr(5, 7); S.fired = true;
       toast('🫧 Submarine fires torpedoes!', 'subfire', 4);
     }
     // dive away when its patrol is over
@@ -854,11 +854,48 @@ function updateSubs(dt) {
     if (S.life < -6) { scene.remove(S.g); subs.splice(k, 1); continue; }
     S.g.position.set(S.x, ws - 0.1 - sink + Math.sin(time * 1.3 + S.bob) * 0.06, S.z);
     S.g.rotation.y = Math.PI / 2 - S.h;
+    S.vx = Math.cos(S.h) * speed; S.vz = Math.sin(S.h) * speed;
     if (speed > 1 && rand() < dt * 8) spawnFx(smokePool, S.x + Math.cos(S.h) * 2, ws + 0.05, S.z + Math.sin(S.h) * 2, rr(-0.5, 0.5), rr(0.2, 0.6), rr(-0.5, 0.5), rr(1, 1.8), 0.4, 1.1, 0xffffff, 0xd8eef8, 0.7, 0);
   }
 }
 
+// warships shoot back: once a sub gives itself away by firing, every ship in range shells it. The first salvos
+// land wide; the gunners find the range as they go.
+const SHIP_GUN_RANGE = 48;
+function updateShipGuns(dt) {
+  if (!subs.length) return;
+  for (const b of ships) {
+    if (b.sunk || b.sinkQueued) continue;
+    b.gunT = (b.gunT === undefined ? rr(1, 3) : b.gunT) - dt;
+    if (b.gunT > 0) continue;
+    let S = null, bd = SHIP_GUN_RANGE;
+    for (const s of subs) {
+      if (s.dead || s.life < 0) continue;
+      const d = Math.hypot(s.x - b.cx, s.z - b.cz);
+      if (d < bd && s.fired) { bd = d; S = s; }
+    }
+    if (!S) { b.gunT = 0.5; continue; }
+    b.gunT = rr(3.5, 5.5);
+    const spread = Math.max(1.5, 7 - 1.1 * (S.ranged = (S.ranged || 0) + 1));
+    // fire from the deck columns nearest the sub
+    let k0 = b.deckCols[0], kd = 1e9;
+    for (let n = 0; n < 12; n++) { const k = pickOne(b.deckCols), d = Math.hypot(k % MAP + 0.5 - HALF - S.x, ((k / MAP) | 0) + 0.5 - HALF - S.z); if (d < kd) { kd = d; k0 = k; } }
+    for (let n = 0; n < 2; n++) {
+      const sx = k0 % MAP + 0.5 - HALF + rr(-1, 1), sz = ((k0 / MAP) | 0) + 0.5 - HALF + rr(-1, 1), sy = DECK[k0] + 1.5;
+      const T = 0.9 + Math.hypot(S.x - sx, S.z - sz) / 36, g = 20;
+      const tx = S.x + (S.vx || 0) * T + rr(-spread, spread), tz = S.z + (S.vz || 0) * T + rr(-spread, spread);
+      const p = addProjectile('nshell', new THREE.Mesh(shellGeo, PMATS.dark), sx, sy, sz, (tx - sx) / T, (WL - sy) / T + 0.5 * g * T, (tz - sz) / T, g);
+      p.own = b;
+      for (let i = 0; i < 6; i++) fire(sx, sy, sz, rr(-2, 2), rr(1, 3), rr(-2, 2), 0.2, 0.5, 0.9);
+      smoke(sx, sy, sz, 0, 1, 0, 1.4, 0.6, 1.8, 0x888888, 0xcccccc, 0.5);
+    }
+    boom(0.35);
+    toast('💥 The fleet is firing on the submarine!', 'shipguns', 8);
+  }
+}
+
 function updateExtras(dt) {
+  updateShipGuns(dt);
   updateTorpedoes(dt);
   updateSubs(dt);
   updateLaser(dt);
