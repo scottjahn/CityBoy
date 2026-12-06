@@ -29,6 +29,7 @@ const TOOLS = [
   { id: 'torpedo', name: 'Torpedo', icon: '🎯', key: 'r', r: 3.4, water: true, hint: '<b>Torpedo</b> — tap a ship or the water: a torpedo races in under the surface and blows a hole in the waterline. <b>Shift-click</b> fires a spread of three.' },
   { id: 'sub', name: 'Submarine', icon: '🫧', key: 'y', r: 4, water: true, hint: '<b>Submarine</b> — tap open water: it hunts the nearest warship (or any boat) and fires torpedoes until it goes down. Up to 4. Missiles and bombs can sink it.' },
   { id: 'destroyer', name: 'Destroyer', icon: '🚢', key: 'z', r: 5, water: true, hint: '<b>Destroyer</b> — tap water to send out a sub hunter. It chases submarines and drops depth charges on them. Up to 3. Subs will try to torpedo it!' },
+  { id: 'warplanes', name: 'Warplanes', icon: '🛩️', key: 'f', r: 6, hint: '<b>Warplanes</b> — tap anywhere: an Allied fighter and a German fighter fly in from opposite sides and dogfight over the spot. Shoot them down with missiles or the laser. Up to 12.' },
   { id: 'battleship', name: 'Battleship', icon: '⚓', key: 'x', r: 6, water: true, hint: '<b>Battleship</b> — tap deep water to launch a battleship with its crew on deck. Each tap brings a different class; every fifth is an aircraft carrier. Then send in submarines!' },
 ].filter(t => !t.water || HAS_WATER);
 let tool = 'missile';
@@ -40,7 +41,7 @@ for (const t of TOOLS) {
   toolsEl.appendChild(b);
 }
 const hintEl = $('hint');
-const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ], L G J U B K H V I R Y X Z: tools · O: time of day</span>';
+const CONTROLS_DESK = '<span class="ctl">Left-click: use tool · Right-drag / WASD: pan · Wheel: zoom · Q / E: rotate · Keys 1–0, -, =, [, ], L G J U B K H V I R Y X Z F: tools · O: time of day</span>';
 const CONTROLS_TOUCH = '<span class="ctl">Tap: use tool · Drag: pan · Pinch: zoom · ⟲ ⟳: rotate</span>';
 let hintHideT = 0;
 function setHint(html) {
@@ -137,6 +138,7 @@ function useTool(x, y, z, shift) {
     case 'sub': spawnSub(x, z); break;
     case 'destroyer': spawnDestroyer(x, z); break;
     case 'battleship': spawnBattleship(x, z); break;
+    case 'warplanes': spawnWarplanes(x, z); break;
     case 'quake': startQuake(x, z); break;
     case 'tornado': spawnTornado(x, z); break;
     case 'tsunami': startTsunami(x, z); break;
@@ -246,7 +248,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
   if (menuOpen) { if (k === 'escape') closeMenu(); return; }
-  if (KEY_TOOLS[e.key]) selectTool(KEY_TOOLS[e.key]);
+  if (KEY_TOOLS[e.key] && !(piloting && 'wasdrf'.includes(k))) selectTool(KEY_TOOLS[e.key]);   // the Apache's flying keys don't switch tools
   if (k === 'q') camAngleTarget += Math.PI / 2;
   if (k === 'e') camAngleTarget -= Math.PI / 2;
   if (k === 't') toggleSlow(); if (k === 'p') togglePause(); if (k === 'm') toggleSound();

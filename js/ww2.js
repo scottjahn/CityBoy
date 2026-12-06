@@ -372,14 +372,35 @@ function airTargets(side) {
   if (side === 'allied') return fighters.filter(f => f.side === 'axis');
   return [...fighters.filter(f => f.side === 'allied'), ...transports, ...gliders.filter(G => G.st === 'tow' || G.st === 'glide')];
 }
+// the Warplanes tool: one Allied and one German fighter come in from opposite sides and fight it out
+// over the spot you tapped (any map)
+const FIGHTER_MAX = LOWQ ? 6 : 12;
+const fAlt = () => 30;   // D-Day patrol height
+// the roof height at (x, z): fighters climb over tall buildings in their way instead of hitting them
+function roofAt(x, z) {
+  for (let y = Math.min(MAXH - 1, TOPY + 1); y >= 0; y--) if (cellAt(x, y + 0.5, z) >= 0) return y + 1;
+  return 0;
+}
+function spawnWarplanes(x, z) {
+  if (fighters.length >= FIGHTER_MAX) return toast(`Max ${FIGHTER_MAX} warplanes`, 'maxftr', 1);
+  const a = rand() * 6.28;
+  for (const [side, s] of [['allied', 1], ['axis', -1]]) {
+    const g = makeWW2Fighter(side); scene.add(g);
+    const F = { g, side, pos: new THREE.Vector3(x + Math.cos(a) * 70 * s, Math.max(40, roofAt(x + Math.cos(a) * 70 * s, z + Math.sin(a) * 70 * s) + 6) + rr(0, 3), z + Math.sin(a) * 70 * s), h: a + (s > 0 ? Math.PI : 0), spd: 26, rad: 2, hp: 6,
+      st: 'hunt', life: rr(80, 100), gunT: 0, bomb: 0, pass: 0, tgt: null, roll: 0, runT: 0, home: { x, z }, cruise: 40 };
+    F.hit = p => { F.hp -= p; if (F.hp <= 0) downFighter(F); };
+    registerAircraft(F); fighters.push(F);
+  }
+  toast('✈️ Allied and German fighters — dogfight!', 'warplanes', 2);
+}
 function updateFighters(dt) {
   allyT -= dt; axisT -= dt;
   const nAlly = fighters.filter(f => f.side === 'allied').length, nAxis = fighters.length - nAlly;
-  if (allyT <= 0 && nAlly < (LOWQ ? 2 : 4)) {
+  if (MAPT === 'dday' && allyT <= 0 && nAlly < (LOWQ ? 2 : 4)) {
     const z = rr(-40, 40); for (let k = 0; k < (LOWQ ? 1 : 2); k++) spawnFighter('allied', z, k);
     allyT = rr(25, 35); toast('✈️ Allied fighters over the beach!', 'allyftr', 10);
   }
-  if (axisT <= 0 && nAxis < (LOWQ ? 1 : 2)) {
+  if (MAPT === 'dday' && axisT <= 0 && nAxis < (LOWQ ? 1 : 2)) {
     const z = rr(-40, 40); for (let k = 0; k < (LOWQ ? 1 : 2); k++) spawnFighter('axis', z, k);
     axisT = rr(40, 60); toast('⚠️ German fighters inbound!', 'axisftr', 10);
   }
@@ -399,10 +420,11 @@ function updateFighters(dt) {
       if (!F.tgt && air.length) { let bd = 140; for (const a of air) { const d = a.pos.distanceTo(F.pos); if (d < bd) { bd = d; F.tgt = a; } } }
       if (F.tgt) {
         const T = F.tgt, d = T.pos.distanceTo(F.pos);
-        const off = steerFighter(F, T.pos.x, T.pos.y, T.pos.z, dt, 1.9);
-        if (Math.abs(off) < 0.2 && d < 40 && F.gunT <= 0) {
+        // pilots differ, so circling pairs don't chase each other's tails forever
+        const off = steerFighter(F, T.pos.x, T.pos.y, T.pos.z, dt, F.skill || (F.skill = rr(1.6, 2.5)));
+        if (Math.abs(off) < 0.4 && d < 45 && F.gunT <= 0) {
           F.gunT = 0.09; fireTracer(F, T.pos.clone().add(new THREE.Vector3(rr(-1, 1), rr(-0.5, 0.5), rr(-1, 1))));
-          if (rand() < 0.22) T.hit(1);
+          if (rand() < 0.3) T.hit(1);
           if (rand() < 0.05) tick();
         }
       } else {
@@ -415,11 +437,11 @@ function updateFighters(dt) {
           if (F.gnd === undefined || !isWalker(pSt[F.gnd]) || !soldiers.includes(F.gnd)) F.gnd = pickOne(soldiers);
           gx = pX[F.gnd]; gy = pY[F.gnd] + 0.5; gz = pZ[F.gnd];
         }
-        if (gx === undefined) { steerFighter(F, Math.cos(time * 0.3 + k) * 40, 30, Math.sin(time * 0.3 + k) * 40, dt); }
+        if (gx === undefined) { const H = F.home || { x: 0, z: 0 }, R = F.home ? 30 : 40; steerFighter(F, H.x + Math.cos(time * 0.3 + k) * R, F.cruise || fAlt(), H.z + Math.sin(time * 0.3 + k) * R, dt); }
         else {
           const hd = Math.hypot(gx - F.pos.x, gz - F.pos.z);
           if (F.st === 'pull') {   // climb out and come round for another pass
-            F.runT -= dt; steerFighter(F, F.pos.x + Math.cos(F.h) * 50, 30, F.pos.z + Math.sin(F.h) * 50, dt);
+            F.runT -= dt; steerFighter(F, F.pos.x + Math.cos(F.h) * 50, F.cruise || fAlt(), F.pos.z + Math.sin(F.h) * 50, dt);
             if (F.runT <= 0) F.st = 'hunt';
           } else {
             const off = steerFighter(F, gx, hd > 45 ? 26 : Math.max(gy + 6, groundAt(F.pos.x, F.pos.z) + 7), gz, dt, 1.3);
@@ -439,8 +461,12 @@ function updateFighters(dt) {
       }
     }
     F.pos.x += Math.cos(F.h) * F.spd * dt; F.pos.z += Math.sin(F.h) * F.spd * dt;
-    // don't fly into the ground or the buildings
-    const floor = groundAt(F.pos.x, F.pos.z) + 4;
+    // climb over buildings ahead (and the one below), and don't fly into the ground
+    const c = Math.cos(F.h), s = Math.sin(F.h);
+    let want = roofAt(F.pos.x, F.pos.z) + 3;
+    for (const d of [6, 12, 18]) want = Math.max(want, roofAt(F.pos.x + c * d, F.pos.z + s * d) + 4);
+    if (F.pos.y < want) F.pos.y += Math.min(want - F.pos.y, 50 * dt);
+    const floor = Math.max(groundAt(F.pos.x, F.pos.z) + 4, roofAt(F.pos.x, F.pos.z) + 2);
     if (F.pos.y < floor) F.pos.y = floor;
     if (cellAt(F.pos.x, F.pos.y, F.pos.z) >= 0) { explode(F.pos.x, F.pos.y, F.pos.z, 2.5, 8, { fire: true }); downFighter(F); continue; }
     F.g.position.copy(F.pos); F.g.rotation.set(0, Math.PI / 2 - F.h, F.roll);
@@ -959,4 +985,5 @@ function updateWW2(dt) {
   if (MAPT === 'dday') updateDDay(dt);
   else if (MAPT === 'blitz') updateBlitz(dt);
   else if (MAPT === 'midway') updateMidway(dt);
+  if (MAPT !== 'dday' && (fighters.length || tracers.length)) updateFighters(dt);   // warplanes from the tool
 }
