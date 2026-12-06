@@ -441,7 +441,7 @@ function crewColor(x, z) {
 // ---------------------------------------------------------------------------
 //  Battleship tool: launch a new warship during play, into the spare cell slots reserved in city.js
 // ---------------------------------------------------------------------------
-const LAUNCH_KINDS = ['dread', 'fast', 'super', 'bcruiser'];
+const LAUNCH_KINDS = ['dread', 'fast', 'super', 'bcruiser', 'carrier'];
 let launchN = 0;
 function commitNewCells() {   // copy cells added since the city was built into the live arrays and meshes
   const n = cellList.length / 7, mtx = new THREE.Matrix4(), touched = new Set();

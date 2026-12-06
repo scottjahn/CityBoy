@@ -996,6 +996,115 @@ function updateDestroyers(dt) {
   }
 }
 
+// ---------------------------------------------------------------------------
+//  Carrier jets: when a submarine shows itself, carriers catapult fighters off the deck (two each in
+//  the air at a time). They make firing passes with missiles, then fly round and land back aboard.
+//  They count as aircraft, so your own missiles and laser can knock them down.
+// ---------------------------------------------------------------------------
+const jets = [];
+function makeFighter() {
+  const g = new THREE.Group(), body = lam(0x8d969e), dk = lam(0x3b4249);
+  const f = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 4.4), body); g.add(f);
+  const n = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.3, 6), body); n.rotation.x = Math.PI / 2; n.position.z = 2.8; g.add(n);
+  const c = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 1.1), lam(0x2a4a66)); c.position.set(0, 0.42, 1.1); g.add(c);
+  const w = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.1, 1.6), body); w.position.z = -0.3; g.add(w);
+  const t = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 0.7), body); t.position.z = -1.9; g.add(t);
+  for (const x of [-0.35, 0.35]) { const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.9, 0.8), dk); fin.position.set(x, 0.55, -1.8); fin.rotation.z = x * 0.6; g.add(fin); }
+  const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.3, 8), dk); ex.rotation.x = Math.PI / 2; ex.position.z = -2.3; g.add(ex);
+  g.rotation.order = 'YXZ';
+  return shadowAll(g);
+}
+const carrierDir = b => b.axis === 'x' ? [b.sgn, 0] : [0, b.sgn];
+const DECK_Y = 6.45;
+function launchJet(b) {
+  const [dx, dz] = carrierDir(b), L = SHIP_TYPES.carrier.L;
+  const g = makeFighter(); scene.add(g);
+  const pos = new THREE.Vector3(b.cx - dx * L * 0.2, DECK_Y, b.cz - dz * L * 0.2);
+  const J = { g, pos, h: Math.atan2(dz, dx), spd: 4, st: 'cat', run: 0, home: b, ammo: 2, cool: 0, pass: 0, climb: 0, rad: 2, hp: 6, roll: 0 };
+  J.hit = p => { J.hp -= p; if (J.hp <= 0 && jets.includes(J)) downJet(J); };
+  registerAircraft(J); jets.push(J);
+  b.jetsUp = (b.jetsUp || 0) + 1;
+  for (let i = 0; i < 6; i++) smoke(pos.x, DECK_Y + 0.3, pos.z, rr(-1, 1), rr(1, 2), rr(-1, 1), rr(1, 2), 0.4, 1.4, 0xffffff, 0xeeeeee, 0.6);   // catapult steam
+  toast('🛩️ Carrier launching jets!', 'jetlaunch', 6);
+}
+function removeJet(J) { scene.remove(J.g); unregisterAircraft(J); jets.splice(jets.indexOf(J), 1); if (J.home) J.home.jetsUp = Math.max(0, (J.home.jetsUp || 1) - 1); }
+function downJet(J) {
+  removeJet(J); scene.add(J.g);
+  addFaller(J.g, J.pos.clone(), new THREE.Vector3(Math.cos(J.h) * J.spd * 0.7, -4, Math.sin(J.h) * J.spd * 0.7), 2, 3, null);
+  toast('💥 Jet shot down!', 'jetdown', 1.5);
+}
+function updateCarrierJets(dt) {
+  // carriers scramble fighters while a submarine is about
+  for (const b of ships) {
+    if (b.ship !== 'carrier' || b.sunk || b.sinkQueued) continue;
+    b.jetT = (b.jetT || 0) - dt;
+    if (b.jetT > 0 || (b.jetsUp || 0) >= 2) continue;
+    if (subs.some(s => !s.dead && s.life > 0 && (s.fired || Math.hypot(s.x - b.cx, s.z - b.cz) < 40))) { launchJet(b); b.jetT = 3.5; }
+  }
+  for (let k = jets.length - 1; k >= 0; k--) {
+    const J = jets[k], H = J.home && !J.home.sunk && !J.home.sinkQueued ? J.home : null;
+    let want = J.h, alt = 22;
+    if (J.st === 'cat') {   // catapult run along the deck, then off the bow
+      J.spd = Math.min(32, J.spd + 30 * dt); J.run += J.spd * dt; J.pos.y = DECK_Y;
+      if (J.run > SHIP_TYPES.carrier.L * 0.62) J.st = 'fly';
+    } else if (J.st === 'fly') {
+      let S = null, bd = 1e9;
+      for (const s of subs) if (!s.dead && s.life > 0) { const d = Math.hypot(s.x - J.pos.x, s.z - J.pos.z); if (d < bd) { bd = d; S = s; } }
+      J.cool -= dt;
+      if (!S || J.ammo <= 0) J.st = H ? 'home' : 'leave';
+      else if (J.pass > 0) J.pass -= dt;   // carry on through, then come round for another run
+      else {
+        const lx = S.x + (S.vx || 0) * 1, lz = S.z + (S.vz || 0) * 1;
+        want = Math.atan2(lz - J.pos.z, lx - J.pos.x);
+        const da = Math.abs(Math.atan2(Math.sin(want - J.h), Math.cos(want - J.h)));
+        if (bd < 34 && bd > 10 && da < 0.25 && J.cool <= 0) {
+          const sx = J.pos.x + Math.cos(J.h) * 3, sy = J.pos.y - 1.6, sz = J.pos.z + Math.sin(J.h) * 3;
+          const tx = lx + rr(-2.5, 2.5), tz = lz + rr(-2.5, 2.5);
+          tmpV.set(tx - sx, WL - sy, tz - sz).normalize().multiplyScalar(55);
+          addProjectile('hellfire', missileMesh(0.45), sx, sy, sz, tmpV.x, tmpV.y, tmpV.z, 0, null, { tx, ty: WL, tz });
+          J.ammo--; J.cool = 0.6;
+          if (J.ammo <= 0 || rand() < 0.5) J.pass = 2.2;
+        }
+        if (bd < 9) J.pass = 1.6;
+      }
+    } else if (J.st === 'home') {   // line up astern of the carrier and come in to land
+      if (!H) J.st = 'leave';
+      else {
+        const [dx, dz] = carrierDir(H), L = SHIP_TYPES.carrier.L;
+        const ax = H.cx - dx * (L * 0.5 + 32), az = H.cz - dz * (L * 0.5 + 32);
+        want = Math.atan2(az - J.pos.z, ax - J.pos.x);
+        if (Math.hypot(ax - J.pos.x, az - J.pos.z) < 6) J.st = 'land';
+      }
+    } else if (J.st === 'land') {
+      if (!H) J.st = 'leave';
+      else {
+        const [dx, dz] = carrierDir(H);
+        want = Math.atan2(dz, dx);
+        // glide down onto the deck along its axis, nudging onto the centreline
+        const along = (J.pos.x - H.cx) * dx + (J.pos.z - H.cz) * dz, off = (J.pos.x - H.cx) * -dz + (J.pos.z - H.cz) * dx;
+        want -= clamp(off * 0.08, -0.5, 0.5);
+        alt = DECK_Y + Math.max(0, -along - 8) * 0.45;
+        J.spd = Math.max(16, J.spd - 8 * dt);
+        if (along > -2 && J.pos.y < DECK_Y + 1) { J.spd = 0; removeJet(J); continue; }   // caught the wire: parked below
+      }
+    } else {   // carrier lost: head off the map
+      alt = 30;
+      if (Math.abs(J.pos.x) > HALF + 60 || Math.abs(J.pos.z) > HALF + 60) { removeJet(J); continue; }
+    }
+    if (J.st !== 'cat') {
+      J.spd += ((J.st === 'land' ? J.spd : 30) - J.spd) * dt;
+      const da = Math.atan2(Math.sin(want - J.h), Math.cos(want - J.h)), turn = clamp(da, -dt * 1.5, dt * 1.5);
+      J.h += turn; J.roll += (-turn / dt * 0.45 - J.roll) * Math.min(1, dt * 4);
+      J.pos.y += clamp(alt - J.pos.y, -dt * 8, dt * 6);
+    }
+    J.pos.x += Math.cos(J.h) * J.spd * dt; J.pos.z += Math.sin(J.h) * J.spd * dt;
+    if (J.st !== 'cat' && J.st !== 'land' && J.pos.y < waterSurf(J.pos.x, J.pos.z) + 3) J.pos.y = waterSurf(J.pos.x, J.pos.z) + 3;
+    J.g.position.copy(J.pos);
+    J.g.rotation.set(J.st === 'land' ? 0.06 : clamp((J.pos.y - alt) * 0.03, -0.3, 0.3), Math.PI / 2 - J.h, clamp(J.roll, -1, 1));
+    if (J.st !== 'cat' && rand() < dt * 10) smoke(J.pos.x - Math.cos(J.h) * 2.6, J.pos.y, J.pos.z - Math.sin(J.h) * 2.6, 0, 0, 0, 0.5, 0.25, 0.8, 0xaaaaaa, 0xdddddd, 0.3);
+  }
+}
+
 // warships shoot back: once a sub gives itself away by firing, every ship in range shells it. The first salvos
 // land wide; the gunners find the range as they go.
 const SHIP_GUN_RANGE = 48;
@@ -1042,6 +1151,7 @@ function updateShipGuns(dt) {
 }
 
 function updateExtras(dt) {
+  updateCarrierJets(dt);
   updateCharges(dt);
   updateDestroyers(dt);
   updateShipGuns(dt);
@@ -1066,5 +1176,6 @@ function clearExtras() {
   for (const T of torps) scene.remove(T.g); torps.length = 0;
   for (const S of subs) scene.remove(S.g); subs.length = 0;
   for (const D of dds) scene.remove(D.g); dds.length = 0;
+  for (const J of jets.slice()) removeJet(J);
   for (const C of charges) scene.remove(C.m); charges.length = 0;
 }
