@@ -2,6 +2,7 @@
 // D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
 // Paratroopers jump from transport planes and float down behind the bunker line.
 // Gliders are towed in behind the transports, cast off, land on a clear strip inland and unload a squad.
+// Flak guns behind the bunkers shoot at Allied planes; the warships fire flak at German fighters.
 // Fighters: Allied ones strafe the bunkers, German ones go after the transports and troops, and they dogfight.
 // The Blitz: London at night — bomber raids, searchlights, barrage balloons and flak.
 // (Midway's air strikes live with the carrier jets in extras.js; the WW2 maps themselves are built in fleet.js.)
@@ -406,7 +407,7 @@ function updateFighters(dt) {
         // ground attack: Allied fighters go for the bunkers, German ones for the troops on the beach
         let gx, gy, gz;
         if (F.side === 'allied') {
-          const live = liveBunkers();
+          const live = [...liveBunkers(), ...liveFlak()];
           if (live.length) { if (!F.gnd || !live.includes(F.gnd)) F.gnd = pickOne(live); gx = F.gnd.cx; gy = F.gnd.base + 2; gz = F.gnd.cz; }
         } else if (soldiers.length) {
           if (F.gnd === undefined || !isWalker(pSt[F.gnd]) || !soldiers.includes(F.gnd)) F.gnd = pickOne(soldiers);
@@ -445,6 +446,71 @@ function updateFighters(dt) {
   for (let k = tracers.length - 1; k >= 0; k--) {
     const T = tracers[k]; T.t -= dt; T.m.position.addScaledVector(T.v, dt);
     if (T.t <= 0) { scene.remove(T.m); tracers.splice(k, 1); }
+  }
+}
+// Anti-aircraft: German flak guns in sandbagged pits behind the bunkers fire on the Allied planes,
+// and the warships offshore put up flak against the German fighters.
+const flakGuns = [];
+function liveFlak() { return flakGuns.filter(G => !G.dead).map(G => G.b); }
+function initFlak() {
+  const steel = lam(0x4a4f3a), dk = lam(0x2a2c24);
+  for (const b of FLAKS) {
+    const g = new THREE.Group(); g.position.set(b.cx, b.base + 1, b.cz);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 0.12), steel); plate.position.set(0, 0.7, 0.55);
+    const yaw = new THREE.Group(); g.add(yaw); yaw.add(plate);
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, 0.5, 8), dk); ped.position.y = 0.25; yaw.add(ped);
+    const pitch = new THREE.Group(); pitch.position.y = 0.7; yaw.add(pitch);
+    for (const x of [-0.22, 0.22]) { const br = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.6, 6), dk); br.rotation.x = Math.PI / 2; br.position.set(x, 0, 1.1); pitch.add(br); }
+    scene.add(shadowAll(g));
+    flakGuns.push({ b, g, yaw, pitch, t: rr(0.5, 2), dead: false, aimY: rand() * 6.28, aimP: 0.6 });
+  }
+}
+function flakTargets() { return [...transports, ...gliders.filter(G => G.st === 'tow' || G.st === 'glide'), ...fighters.filter(f => f.side === 'allied')]; }
+function updateFlakGuns(dt) {
+  const air = flakTargets();
+  for (const G of flakGuns) {
+    if (G.dead) continue;
+    if (G.b.alive < G.b.total * 0.5) {   // the pit has been blown apart: the gun goes with it
+      G.dead = true; scene.remove(G.g);
+      explode(G.b.cx, G.b.base + 1.2, G.b.cz, 2, 6, { fire: true, noCrater: true });
+      toast('💥 Flak gun knocked out!', 'flakdead', 2);
+      continue;
+    }
+    // track the nearest Allied plane in range
+    let T = null, bd = 85;
+    for (const a of air) { const d = Math.hypot(a.pos.x - G.b.cx, a.pos.z - G.b.cz); if (d < bd && a.pos.y > G.b.base + 8) { bd = d; T = a; } }
+    if (!T) { G.aimY += dt * 0.2; }
+    else {
+      G.aimY += angDiff(Math.atan2(T.pos.x - G.b.cx, T.pos.z - G.b.cz), G.aimY) * Math.min(1, dt * 3);
+      G.aimP += (Math.atan2(T.pos.y - G.b.base - 1.7, bd) - G.aimP) * Math.min(1, dt * 3);
+    }
+    G.yaw.rotation.y = G.aimY; G.pitch.rotation.x = -G.aimP;
+    G.t -= dt;
+    if (!T || G.t > 0) continue;
+    G.t = rr(1.3, 2.1);
+    // muzzle flash, then the shell bursts near the target a moment later
+    const mx = G.b.cx + Math.sin(G.aimY) * Math.cos(G.aimP) * 2.4, my = G.b.base + 1.7 + Math.sin(G.aimP) * 2.4, mz = G.b.cz + Math.cos(G.aimY) * Math.cos(G.aimP) * 2.4;
+    fire(mx, my, mz, 0, 1, 0, 0.15, 0.4, 0.8); smoke(mx, my, mz, 0, 1, 0, 0.8, 0.4, 1.2, 0x888888, 0xbbbbbb, 0.4);
+    if (rand() < 0.3) tick();
+    const d3 = T.pos.distanceTo(new THREE.Vector3(G.b.cx, G.b.base, G.b.cz));
+    after(d3 / 140, () => {
+      if (!flakTargets().includes(T)) return;
+      smoke(T.pos.x + rr(-5, 5), T.pos.y + rr(-2, 4), T.pos.z + rr(-5, 5), 0, 0.3, 0, rr(1.3, 2), 0.6, 2, 0x1a1a1a, 0x3a3a3a, 0.4);
+      const glider = gliders.includes(T);
+      if (rand() < (glider ? 0.035 : 0.08)) { T.hit(glider ? 1 : 5); if (!flakTargets().includes(T)) toast('🎯 Flak brings down an Allied plane!', 'flakkill', 3); }
+    });
+  }
+  // the warships offshore fire flak at German fighters that come near the fleet
+  for (const b of ships) {
+    if (b.sunk || b.sinkQueued) continue;
+    b.aaT = (b.aaT || rr(0, 1)) - dt;
+    if (b.aaT > 0) continue;
+    b.aaT = rr(0.9, 1.5);
+    let F = null, bd = 50;
+    for (const f of fighters) if (f.side === 'axis') { const d = Math.hypot(f.pos.x - b.cx, f.pos.z - b.cz); if (d < bd) { bd = d; F = f; } }
+    if (!F) continue;
+    for (let i = 0; i < 2; i++) smoke(F.pos.x + rr(-4, 4), F.pos.y + rr(-2, 3), F.pos.z + rr(-4, 4), 0, 0.3, 0, rr(1, 1.6), 0.5, 1.6, 0x1c1c1c, 0x444444, 0.4);
+    if (rand() < 0.06) F.hit(3);
   }
 }
 function soldierUp(i) {
@@ -487,6 +553,7 @@ function updateDDay(dt) {
   }
   updateParatroopers(dt);
   updateFighters(dt);
+  updateFlakGuns(dt);
   // soldiers push inland; walkers that strayed back toward the sea turn around
   for (let k = soldiers.length - 1; k >= 0; k--) {
     const i = soldiers[k];
@@ -637,6 +704,7 @@ function updateMidway(dt) {
 // ---------------------------------------------------------------------------
 function initWW2() {
   if (MAPT === 'blitz') initBlitz();
+  if (MAPT === 'dday') initFlak();
   if (MAPT === 'dday') toast('🪖 D-Day — the landings are under way', 'ddayintro', 3);
 }
 function updateWW2(dt) {

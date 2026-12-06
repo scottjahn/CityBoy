@@ -6,6 +6,7 @@
 const NAVY = !!(CITY_TYPES[TYPE] && CITY_TYPES[TYPE].navy);
 const DDAY_BEACH = 20;   // D-Day: city blocks closer than this to the shoreline are left as open beach
 const BUNKERS = [];
+const FLAKS = [];   // D-Day flak pits
 const OPEN_SEA = NAVY && TYPE !== 'harbor';
 const DECK = new Int16Array(MAP * MAP);   // walkable deck height per grid column (0 = no deck)
 const ships = [];
@@ -348,6 +349,26 @@ function buildDDay() {
     addCell(gx, L, gz, b, c, M_PLAIN, true); addCell(gx - 1, L, gz - 1, b, c, M_PLAIN, true); addCell(gx + 1, L, gz + 1, b, c, M_PLAIN, true);
     addCell(gx + 1, L, gz - 1, b, c, M_PLAIN, true); addCell(gx, L + 1, gz, b, c, M_PLAIN, false);
     finishBuilding(b, 1, 1, 0); n++;
+  }
+  // sandbagged flak pits behind the bunker line (their guns are built and aimed in ww2.js)
+  const nF = { farm: 2, village: 3, town: 4, mega: 6 }[SIZE];
+  for (let n = 0, tries = 0; n < nF && tries < 2000; tries++) {
+    const z = rr(-58, 58), wx = coastX(z) + rr(14, 70), gx = Math.round(wx + HALF), gz = Math.round(z + HALF);
+    if (FLAKS.some(f => Math.hypot(f.cx - wx, f.cz - z) < 18)) continue;   // spread them along the front
+    const L = Math.max(1, Math.round(terrainH(wx, z)));
+    // off the streets: inside a block, clear of the roads round its edge
+    const offRoad = BLOCKINFO.some(B => gx - 2 >= B.ox + 2 && gx + 2 <= B.ox + BLOCK - 3 && gz - 2 >= B.oz + 2 && gz + 2 <= B.oz + BLOCK - 3);
+    let free = offRoad && Math.abs(wx) < HALF - 6;
+    for (let dz = -2; dz <= 2 && free; dz++) for (let dx = -2; dx <= 2; dx++) if (occ[OI(gx + dx, L, gz + dz)] || occ[OI(gx + dx, L + 1, gz + dz)] || Math.abs(terrainH(wx + dx, z + dz) - terrainH(wx, z)) > 1) { free = false; break; }
+    if (!free) continue;
+    const b = newBuilding({ kind: 'flak', x0: gx - 2, z0: gz - 2, w: 5, d: 5, h: 2, base: L, cx: wx, cz: z, weak: 0.5 });
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== 2) continue;
+      addCell(gx + dx, L, gz + dz, b, (dx + dz) & 1 ? 0xa89a72 : 0x9a8c66, M_PLAIN, true);   // sandbag ring
+    }
+    addCell(gx, L, gz, b, 0x55583f, M_PLAIN, false);   // gun mount
+    finishBuilding(b, 3, 3, 0.04);
+    FLAKS.push(b); n++;
   }
   const plan = [['dread', -30, 28], ['fast', 30, 28], ['destroyer', 0, 16], ['super', -2, 42]].slice(0, { farm: 1, village: 2, town: 3, mega: 4 }[SIZE]);
   for (const [kind, z, off] of plan) placeNear(kind, Math.max(-71, coastX(z) - off), z, 'z', 1);
