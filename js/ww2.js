@@ -2,7 +2,7 @@
 // D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
 // Paratroopers jump from transport planes and float down behind the bunker line.
 // Gliders are towed in behind the transports, cast off, land on a clear strip inland and unload a squad.
-// Mortar crews on both sides trade fire across the beach.
+// Mortar crews on both sides trade fire across the beach. Minefields on the sand catch troops and tanks.
 // Artillery further back shells the beach and the landing craft; the fleet fires back once it's spotted.
 // Flak guns behind the bunkers shoot at Allied planes; the warships fire flak at German fighters.
 // Fighters: Allied ones strafe the bunkers, German ones go after the transports and troops, and they dogfight.
@@ -677,6 +677,73 @@ function updateMortars(dt) {
     lobMortar(T.x, T.y + 1, T.z, best.cx, best.base + 1, best.cz, 2, null);
   }
 }
+// Minefields: patches of buried mines on the sand, marked by skull-and-crossbones signs. Anyone who
+// walks onto one, or a tank that drives over one, sets it off; shellfire nearby sets them off too,
+// so the bombardment slowly clears the beach.
+const mines = [];
+let mineMesh = null, mineToast = false;
+function makeMineSign() {
+  const g = new THREE.Group(), wood = lam(0x5a4632);
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.3, 0.1), wood); post.position.y = 0.65; g.add(post);
+  const tri = new THREE.Shape(); tri.moveTo(-0.45, 0); tri.lineTo(0.45, 0); tri.lineTo(0, -0.6); tri.lineTo(-0.45, 0);
+  const board = new THREE.Mesh(new THREE.ShapeGeometry(tri), new THREE.MeshLambertMaterial({ color: 0x1c1c1c, side: THREE.DoubleSide }));
+  board.position.set(0, 1.45, 0.06); g.add(board);
+  const skull = new THREE.Mesh(new THREE.CircleGeometry(0.12, 10), new THREE.MeshBasicMaterial({ color: 0xeeeeee, side: THREE.DoubleSide }));
+  skull.position.set(0, 1.27, 0.07); g.add(skull);
+  for (const s of [-1, 1]) { const bone = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.04), skull.material); bone.position.set(0, 1.12, 0.07); bone.rotation.z = s * 0.6; g.add(bone); }
+  return shadowAll(g);
+}
+function initMines() {
+  const nF = { farm: 3, village: 4, town: 5, mega: 7 }[SIZE], per = LOWQ ? 10 : 16, spots = [];
+  for (let f = 0, tries = 0; f < nF && tries < 200; tries++) {
+    const z0 = rr(-58, 58), len = rr(8, 14);
+    if (spots.some(s => Math.abs(s.z0 - z0) < (s.len + len) / 2 + 3)) continue;
+    const field = { z0, len, mines: [] };
+    for (let n = 0, t2 = 0; n < per && t2 < per * 6; t2++) {
+      const z = z0 + rr(-len / 2, len / 2), x = coastX(z) + rr(0.5, 6.5), gy = groundAt(x, z);
+      if (waterSurf(x, z) > gy - 0.05 || cellAt(x, gy + 0.5, z) >= 0 || field.mines.some(m => Math.hypot(m.x - x, m.z - z) < 1.6)) continue;
+      field.mines.push({ x, y: gy, z, live: true }); n++;
+    }
+    if (field.mines.length < per / 2) continue;
+    spots.push(field); f++;
+    // warning signs at each end of the field, facing the sea
+    for (const e of [-1, 1]) {
+      const z = z0 + e * (len / 2 + 0.8), x = coastX(z) + 7.5, gy = groundAt(x, z);
+      if (cellAt(x, gy + 0.5, z) >= 0) continue;
+      const s = makeMineSign(); s.position.set(x, gy, z); s.rotation.y = -Math.PI / 2 + rr(-0.25, 0.25); s.rotation.z = rr(-0.08, 0.08); scene.add(s);
+    }
+    mines.push(...field.mines);
+  }
+  // the mines themselves: low dark discs, half buried in the sand
+  mineMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.32, 0.12, 8), lam(0x3d3a30), mines.length);
+  const m4 = new THREE.Matrix4();
+  mines.forEach((m, k) => { m.k = k; mineMesh.setMatrixAt(k, m4.makeTranslation(m.x, m.y + 0.02, m.z)); });
+  scene.add(mineMesh);
+}
+function detonateMine(m) {
+  if (!m.live) return;
+  m.live = false;
+  mineMesh.setMatrixAt(m.k, new THREE.Matrix4().makeScale(0, 0, 0)); mineMesh.instanceMatrix.needsUpdate = true;
+  explode(m.x, m.y + 0.3, m.z, 1.8, 7);
+  smoke(m.x, m.y + 0.5, m.z, 0, 3, 0, 1.6, 0.8, 2.4, 0x5a4a32, 0x9a8a6a, 0.4);
+  if (!mineToast) { mineToast = true; toast('💥 Mines! The beach is mined!', 'mines', 5); }
+}
+// a blast nearby sets off any mines it catches, a moment later
+function mineBlast(x, z, r) {
+  for (const m of mines) if (m.live && !m.cooking && Math.abs(m.x - x) < r + 1 && Math.abs(m.z - z) < r + 1 && Math.hypot(m.x - x, m.z - z) < r + 1) {
+    m.cooking = true; after(rr(0.08, 0.35), () => detonateMine(m));
+  }
+}
+function updateMines() {
+  // only the landing troops and tanks set them off (townsfolk strolling the sand would clear them before the landings)
+  const S = new Set(soldiers);
+  for (const m of mines) {
+    if (!m.live || m.cooking) continue;
+    const i = personNear(m.x, m.z, 0.55);
+    if (i >= 0 && S.has(i) && isWalker(pSt[i]) && Math.abs(pY[i] - m.y) < 1) { detonateMine(m); continue; }
+    for (const t of tanks) if (!t.dead && !t.ride && Math.abs(t.x - m.x) < 1.4 && Math.abs(t.z - m.z) < 1.4) { detonateMine(m); t.hp -= 30; if (t.hp <= 0) destroyTank(t); break; }
+  }
+}
 function soldierUp(i) {
   if (i < 0) return;
   personMesh.setColorAt(i, tmpC.setHex(pickOne(OLIVE))); personColorDirty = true;
@@ -726,6 +793,7 @@ function updateDDay(dt) {
   updateFlakGuns(dt);
   updateArtillery(dt);
   updateMortars(dt);
+  updateMines();
   // soldiers push inland; walkers that strayed back toward the sea turn around
   for (let k = soldiers.length - 1; k >= 0; k--) {
     const i = soldiers[k];
@@ -884,7 +952,7 @@ function updateMidway(dt) {
 // ---------------------------------------------------------------------------
 function initWW2() {
   if (MAPT === 'blitz') initBlitz();
-  if (MAPT === 'dday') { initFlak(); initArtillery(); initMortars(); }
+  if (MAPT === 'dday') { initFlak(); initArtillery(); initMortars(); initMines(); }
   if (MAPT === 'dday') toast('🪖 D-Day — the landings are under way', 'ddayintro', 3);
 }
 function updateWW2(dt) {

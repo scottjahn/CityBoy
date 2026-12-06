@@ -260,6 +260,7 @@ function knockProp(i, burn = false) {
 function explode(x, y, z, r, power, opt = {}) {
   const r2 = r * r;
   if (Math.abs(x) < HALF && Math.abs(z) < HALF) { incident.x = x; incident.z = z; incident.t = time; }
+  if (MAPT === 'dday' && r >= 2.2 && typeof mineBlast === 'function') mineBlast(x, z, r);   // shellfire sets off D-Day mines (ww2.js); one mine doesn't set off the next
   const gx0 = Math.max(0, Math.floor(x + HALF - r)), gx1 = Math.min(MAP - 1, Math.floor(x + HALF + r));
   const gz0 = Math.max(0, Math.floor(z + HALF - r)), gz1 = Math.min(MAP - 1, Math.floor(z + HALF + r));
   const gy0 = Math.max(0, Math.floor(y - r)), gy1 = Math.min(MAXH - 1, Math.floor(y + r));
