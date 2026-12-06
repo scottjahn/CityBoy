@@ -2,6 +2,7 @@
 // D-Day: waves of landing craft bring troops ashore under bunker fire while battleships shell the bunkers.
 // Paratroopers jump from transport planes and float down behind the bunker line.
 // Gliders are towed in behind the transports, cast off, land on a clear strip inland and unload a squad.
+// Mortar crews on both sides trade fire across the beach.
 // Artillery further back shells the beach and the landing craft; the fleet fires back once it's spotted.
 // Flak guns behind the bunkers shoot at Allied planes; the warships fire flak at German fighters.
 // Fighters: Allied ones strafe the bunkers, German ones go after the transports and troops, and they dogfight.
@@ -408,7 +409,7 @@ function updateFighters(dt) {
         // ground attack: Allied fighters go for the bunkers, German ones for the troops on the beach
         let gx, gy, gz;
         if (F.side === 'allied') {
-          const live = [...liveBunkers(), ...liveFlak(), ...liveGuns()];
+          const live = [...liveBunkers(), ...liveFlak(), ...liveGuns(), ...liveMortars()];
           if (live.length) { if (!F.gnd || !live.includes(F.gnd)) F.gnd = pickOne(live); gx = F.gnd.cx; gy = F.gnd.base + 2; gz = F.gnd.cz; }
         } else if (soldiers.length) {
           if (F.gnd === undefined || !isWalker(pSt[F.gnd]) || !soldiers.includes(F.gnd)) F.gnd = pickOne(soldiers);
@@ -588,6 +589,94 @@ function updateArtillery(dt) {
     after(fl, () => { for (const C of craft) if (C.st !== 'sink' && C.st !== 'out' && Math.hypot(C.x - tx, C.z - tz) < 3.5) sinkCraft(C); });
   }
 }
+// Mortars: German mortar crews in little sandbag pits in the dunes drop bombs on the
+// beach; Allied mortar teams set up on the sand and lob them back at the German positions.
+const gMortars = [], aMortars = [];
+let teamT = 12;
+function makeMortar(crew) {
+  const g = new THREE.Group(), steel = lam(0x3c3f36), cm = lam(crew), skin = lam(0xd9b38c);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.7), steel); plate.position.y = 0.04; g.add(plate);
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.3, 8), steel); tube.position.set(0, 0.55, 0.2); tube.rotation.x = 0.75; g.add(tube);
+  for (const x of [-0.25, 0.25]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.7, 0.04), steel); leg.position.set(x, 0.33, 0.55); leg.rotation.x = -0.3; g.add(leg); }
+  // the crew: one kneeling at the tube, one passing up bombs
+  for (const [x, z, h] of [[0.5, -0.3, 0.6], [-0.55, -0.6, 0.9]]) {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, h, 0.24), cm); body.position.set(x, h / 2, z); g.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 6, 5), skin); head.position.set(x, h + 0.12, z); g.add(head);
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), cm); helm.position.set(x, h + 0.16, z); g.add(helm);
+  }
+  return shadowAll(g);
+}
+function liveMortars() { return gMortars.filter(M => !M.dead).map(M => M.b); }
+function initMortars() {
+  for (const b of MORTARS) {
+    const g = makeMortar(0x5d6152); g.position.set(b.cx, groundAt(b.cx, b.cz), b.cz); g.rotation.y = -Math.PI / 2; scene.add(g);
+    gMortars.push({ b, g, t: rr(3, 8), dead: false });
+  }
+}
+// lob a mortar bomb from (sx,sy,sz) to land near (tx,ty,tz); returns the flight time
+function lobMortar(sx, sy, sz, tx, ty, tz, spread, src) {
+  const gv = 20, fl = 2.4 + Math.hypot(tx - sx, tz - sz) / 45;
+  tx += rr(-spread, spread); tz += rr(-spread, spread);
+  addProjectile('shell', new THREE.Mesh(shellGeo, PMATS.dark), sx, sy, sz, (tx - sx) / fl, (ty - sy) / fl + 0.5 * gv * fl, (tz - sz) / fl, gv, src);
+  smoke(sx, sy, sz, 0, 1.2, 0, 1, 0.4, 1.3, 0x8a8a8a, 0xbbbbbb, 0.5);
+  tick(0.12, 220);
+  return { fl, tx, tz };
+}
+function killTeam(T) {
+  const k = aMortars.indexOf(T); if (k < 0) return;
+  aMortars.splice(k, 1); scene.remove(T.g);
+  for (let i = 0; i < 8; i++) spawnDebris(T.x, T.y + 0.5, T.z, rr(-4, 4), rr(3, 7), rr(-4, 4), i % 2 ? 0x4b5320 : 0x3c3f36, rr(0.2, 0.5));
+  toast('💥 A mortar team was hit!', 'teamdead', 3);
+}
+function updateMortars(dt) {
+  // German mortar pits: troops on the sand, or an Allied mortar team if one has set up in range
+  for (const M of gMortars) {
+    if (M.dead) continue;
+    if (M.b.alive < M.b.total * 0.5) { M.dead = true; scene.remove(M.g); toast('💥 German mortar knocked out!', 'mortardead', 2); continue; }
+    M.t -= dt;
+    if (M.t > 0) continue;
+    M.t = rr(3.5, 6);
+    let tx, ty, tz;
+    const teams = aMortars.filter(T => { const d = Math.hypot(T.x - M.b.cx, T.z - M.b.cz); return d > 8 && d < 55; });
+    if (teams.length && rand() < 0.35) { const T = pickOne(teams); tx = T.x; ty = T.y; tz = T.z; }
+    else {
+      const near = soldiers.filter(i => { const d = Math.hypot(pX[i] - M.b.cx, pZ[i] - M.b.cz); return d > 8 && d < 45; });   // mortars can't hit anything too close
+      if (!near.length) continue;
+      const i = pickOne(near); tx = pX[i]; ty = pY[i]; tz = pZ[i];
+    }
+    M.g.rotation.y = Math.atan2(tx - M.b.cx, tz - M.b.cz);
+    const L = lobMortar(M.b.cx, M.g.position.y + 1.2, M.b.cz, tx, ty, tz, 2.5, M.b);
+    toast('💥 German mortars are hitting the beach!', 'gmortar', 15);
+    after(L.fl, () => { for (const T of [...aMortars]) if (Math.hypot(T.x - L.tx, T.z - L.tz) < 2.5) killTeam(T); });
+  }
+  // Allied mortar teams dig in on the sand once troops are ashore
+  const targets = () => [...liveMortars(), ...liveBunkers(), ...liveFlak()];
+  teamT -= dt;
+  if (teamT <= 0 && aMortars.length < (LOWQ ? 2 : 3) && targets().length) {
+    teamT = 3;   // nobody suitable yet: look again shortly
+    const ashore = soldiers.filter(i => pX[i] > coastX(pZ[i]) + 1 && pX[i] < coastX(pZ[i]) + 12);
+    if (ashore.length) {
+      const i = pickOne(ashore), x = pX[i], z = pZ[i], y = groundAt(x, z);
+      if (cellAt(x, y + 0.5, z) < 0) {
+        teamT = rr(15, 25);
+        const g = makeMortar(0x4b5320); g.position.set(x, y, z); scene.add(g);
+        aMortars.push({ g, x, y, z, t: rr(2, 4), idle: 0 });
+        toast('🪖 A mortar team is setting up on the beach!', 'amortar', 8);
+      }
+    }
+  }
+  for (const T of [...aMortars]) {
+    T.t -= dt;
+    let best = null, bd = 60;
+    for (const b of targets()) { const d = Math.hypot(b.cx - T.x, b.cz - T.z); if (d < bd && d > 8) { bd = d; best = b; } }
+    if (!best) { T.idle += dt; if (T.idle > 20) { scene.remove(T.g); aMortars.splice(aMortars.indexOf(T), 1); } continue; }
+    T.idle = 0;
+    T.g.rotation.y += angDiff(Math.atan2(best.cx - T.x, best.cz - T.z), T.g.rotation.y) * Math.min(1, dt * 3);
+    if (T.t > 0) continue;
+    T.t = rr(4, 6.5);
+    lobMortar(T.x, T.y + 1, T.z, best.cx, best.base + 1, best.cz, 2, null);
+  }
+}
 function soldierUp(i) {
   if (i < 0) return;
   personMesh.setColorAt(i, tmpC.setHex(pickOne(OLIVE))); personColorDirty = true;
@@ -636,6 +725,7 @@ function updateDDay(dt) {
   updateFighters(dt);
   updateFlakGuns(dt);
   updateArtillery(dt);
+  updateMortars(dt);
   // soldiers push inland; walkers that strayed back toward the sea turn around
   for (let k = soldiers.length - 1; k >= 0; k--) {
     const i = soldiers[k];
@@ -794,7 +884,7 @@ function updateMidway(dt) {
 // ---------------------------------------------------------------------------
 function initWW2() {
   if (MAPT === 'blitz') initBlitz();
-  if (MAPT === 'dday') { initFlak(); initArtillery(); }
+  if (MAPT === 'dday') { initFlak(); initArtillery(); initMortars(); }
   if (MAPT === 'dday') toast('🪖 D-Day — the landings are under way', 'ddayintro', 3);
 }
 function updateWW2(dt) {

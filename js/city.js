@@ -944,7 +944,7 @@ if (!PLANET.domes) { // countryside: woods on dry land outside town
     const x = rr(-HALF + 1, HALF - 1), z = rr(-HALF + 1, HALF - 1);
     const gx = Math.floor(x + HALF), gz = Math.floor(z + HALF);
     if (roadMask[gz * MAP + gx] || inAirport(x, z)) continue;
-    if ([...FLAKS, ...GUNS].some(b => Math.abs(b.cx - x) < 4 && Math.abs(b.cz - z) < 4)) continue;   // keep the D-Day gun pits in the open
+    if ([...FLAKS, ...GUNS, ...MORTARS].some(b => Math.abs(b.cx - x) < 4 && Math.abs(b.cz - z) < 4)) continue;   // keep the D-Day gun pits in the open
     const inTown = Math.abs(x) < CITY / 2 - 1 && Math.abs(z) < CITY / 2 - 1;
     if (inTown) { const bi = BLOCKINFO.find(b => gx >= b.ox && gx < b.ox + BLOCK && gz >= b.oz && gz < b.oz + BLOCK); if (!bi || bi.use !== 'empty') continue; }
     const h = terrainH(x, z);

@@ -8,6 +8,7 @@ const DDAY_BEACH = 20;   // D-Day: city blocks closer than this to the shoreline
 const BUNKERS = [];
 const FLAKS = [];   // D-Day flak pits
 const GUNS = [];    // D-Day artillery positions
+const MORTARS = []; // D-Day mortar pits
 const OPEN_SEA = NAVY && TYPE !== 'harbor';
 const DECK = new Int16Array(MAP * MAP);   // walkable deck height per grid column (0 = no deck)
 const ships = [];
@@ -326,28 +327,29 @@ function buildFordIsland() {
 }
 const FLEET_N = { farm: 3, village: 5, town: 8, mega: 13 }[SIZE];
 // D-Day: concrete bunkers along the top of the beach, steel hedgehogs on the sand, battleships offshore
-// a 5x5 gun pit inside a town block (never on a road): a sandbag ring, or for artillery
-// an earth berm that's open at the back so the crew can get in
-function digPits(list, kind, count, xMin, xMax, openBack) {
+// a gun pit inside a town block (never on a road), or out in the fields: 5x5 with a sandbag ring
+// for flak, an earth berm open at the back for artillery, or a little 3x3 sandbag ring for a mortar
+function digPits(list, kind, count, xMin, xMax, style) {
+  const H = style === 'mortar' ? 1 : 2, gap = style === 'mortar' ? 9 : 16, M = style === 'mortar' ? 1 : 2;   // M: clearance from the block's edge road
   for (let n = 0, tries = 0; n < count && tries < 2000; tries++) {
     const z = rr(-62, 62), wx = coastX(z) + rr(xMin, xMax), gx = Math.round(wx + HALF), gz = Math.round(z + HALF);
-    if ([...FLAKS, ...GUNS].some(f => Math.hypot(f.cx - wx, f.cz - z) < 16)) continue;   // spread them along the front
+    if ([...FLAKS, ...GUNS, ...MORTARS].some(f => Math.hypot(f.cx - wx, f.cz - z) < (f.kind === kind ? gap : 8 + H * 2))) continue;   // spread them along the front
     const L = Math.max(1, Math.round(terrainH(wx, z)));
     // off the streets: inside a block clear of its edge roads, or out in the fields past the ring road
     const t0 = blockGX(0) - 7, t1 = blockGX(BLOCKS) + 7;
-    const offRoad = gx + 2 < t0 || gx - 2 > t1 || gz + 2 < t0 || gz - 2 > t1 ||
-      BLOCKINFO.some(B => gx - 2 >= B.ox + 2 && gx + 2 <= B.ox + BLOCK - 3 && gz - 2 >= B.oz + 2 && gz + 2 <= B.oz + BLOCK - 3);
+    const offRoad = gx + H < t0 || gx - H > t1 || gz + H < t0 || gz - H > t1 ||
+      BLOCKINFO.some(B => gx - H >= B.ox + M && gx + H <= B.ox + BLOCK - 1 - M && gz - H >= B.oz + M && gz + H <= B.oz + BLOCK - 1 - M);
     let free = offRoad && Math.abs(wx) < HALF - 6 && Math.abs(z) < HALF - 6 && terrainH(wx, z) >= LAND + 0.3;
-    for (let dz = -2; dz <= 2 && free; dz++) for (let dx = -2; dx <= 2; dx++) if (occ[OI(gx + dx, L, gz + dz)] || occ[OI(gx + dx, L + 1, gz + dz)] || Math.abs(terrainH(wx + dx, z + dz) - terrainH(wx, z)) > 1) { free = false; break; }
+    for (let dz = -H; dz <= H && free; dz++) for (let dx = -H; dx <= H; dx++) if (occ[OI(gx + dx, L, gz + dz)] || occ[OI(gx + dx, L + 1, gz + dz)] || Math.abs(terrainH(wx + dx, z + dz) - terrainH(wx, z)) > 1) { free = false; break; }
     if (!free) continue;
-    const b = newBuilding({ kind, x0: gx - 2, z0: gz - 2, w: 5, d: 5, h: 2, base: L, cx: wx, cz: z, weak: 0.5 });
-    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
-      if (Math.max(Math.abs(dx), Math.abs(dz)) !== 2 || (openBack && dx === 2 && Math.abs(dz) < 2)) continue;
-      const c = openBack ? ((dx + dz) & 1 ? 0x7a6a4a : 0x6d5e40) : ((dx + dz) & 1 ? 0xa89a72 : 0x9a8c66);
+    const b = newBuilding({ kind, x0: gx - H, z0: gz - H, w: 2 * H + 1, d: 2 * H + 1, h: 2, base: L, cx: wx, cz: z, weak: 0.5 });
+    for (let dz = -H; dz <= H; dz++) for (let dx = -H; dx <= H; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== H || (style === 'artillery' && dx === H && Math.abs(dz) < H)) continue;
+      const c = style === 'artillery' ? ((dx + dz) & 1 ? 0x7a6a4a : 0x6d5e40) : ((dx + dz) & 1 ? 0xa89a72 : 0x9a8c66);
       addCell(gx + dx, L, gz + dz, b, c, M_PLAIN, true);
     }
-    addCell(gx, L, gz, b, 0x55583f, M_PLAIN, false);   // gun platform
-    finishBuilding(b, 3, 3, 0.04);
+    if (style !== 'mortar') addCell(gx, L, gz, b, 0x55583f, M_PLAIN, false);   // gun platform
+    finishBuilding(b, H + 1, H + 1, 0.04);
     list.push(b); n++;
   }
 }
@@ -376,10 +378,11 @@ function buildDDay() {
     addCell(gx + 1, L, gz - 1, b, c, M_PLAIN, true); addCell(gx, L + 1, gz, b, c, M_PLAIN, false);
     finishBuilding(b, 1, 1, 0); n++;
   }
-  // sandbagged flak pits behind the bunker line, and artillery positions further back
-  // (their guns are built and aimed in ww2.js)
-  digPits(FLAKS, 'flak', { farm: 2, village: 3, town: 4, mega: 6 }[SIZE], 14, 70, false);
-  digPits(GUNS, 'artillery', { farm: 1, village: 2, town: 2, mega: 3 }[SIZE], 38, 110, true);
+  // sandbagged flak pits behind the bunker line, artillery positions further back and
+  // mortar pits in the dunes beside the bunkers (their weapons are built and aimed in ww2.js)
+  digPits(MORTARS, 'mortar', { farm: 2, village: 3, town: 4, mega: 6 }[SIZE], 4, 8, 'mortar');
+  digPits(FLAKS, 'flak', { farm: 2, village: 3, town: 4, mega: 6 }[SIZE], 14, 70, 'flak');
+  digPits(GUNS, 'artillery', { farm: 1, village: 2, town: 2, mega: 3 }[SIZE], 38, 110, 'artillery');
   const plan = [['dread', -30, 28], ['fast', 30, 28], ['destroyer', 0, 16], ['super', -2, 42]].slice(0, { farm: 1, village: 2, town: 3, mega: 4 }[SIZE]);
   for (const [kind, z, off] of plan) placeNear(kind, Math.max(-71, coastX(z) - off), z, 'z', 1);
 }
