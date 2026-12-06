@@ -49,7 +49,7 @@ function spawnPerson(x, z, st, dir) {
   }
   pX[i] = x; pZ[i] = z; pY[i] = groundAt(x, z); pVX[i] = pVY[i] = pVZ[i] = 0; pDir[i] = dir; pT[i] = rr(2, 6); pSt[i] = st; pDoom[i] = 0; pSpin[i] = 0;
   pBal[i] = -1; pGoal[i] = -1;
-  const crew = NAVY ? crewColor(x, z) : -1;
+  const crew = HAS_WATER ? crewColor(x, z) : -1;
   personMesh.setColorAt(i, tmpC.setHex(crew >= 0 ? crew : PLANET.domes && rand() < 0.4 ? pickOne(SUITS) : pickOne(SHIRTS))); personColorDirty = true;
   return i;
 }

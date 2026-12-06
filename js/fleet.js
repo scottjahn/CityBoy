@@ -237,8 +237,9 @@ function sailShip(S, o, B, masts, castle) {
 // ---------------------------------------------------------------------------
 const shipMask = new Uint8Array(MAP * MAP);
 function placeShip(kind, wx, wz, axis, sgn, opt = {}) {
-  const T = SHIP_TYPES[kind], S = shipCtx(T.L);
-  T.build(S, opt);
+  const T = SHIP_TYPES[kind];
+  let S = opt.S;
+  if (!S) { S = shipCtx(T.L); T.build(S, opt); }
   const cx = Math.round(wx + HALF), cz = Math.round(wz + HALF);
   const toG = (u, v) => axis === 'x' ? [cx + sgn * u, cz + sgn * v] : [cx - sgn * v, cz + sgn * u];
   const cols = new Set();
@@ -266,7 +267,7 @@ function placeShip(kind, wx, wz, axis, sgn, opt = {}) {
   }
   b.top = top; b.h = top;
   b.total = b.alive = b.cells.length;
-  let anchors = 0; for (const c of b.cells) if (cellList[c * 7 + 6]) anchors++;
+  let anchors = 0; for (const c of b.cells) if (cellList[(c - cellBase) * 7 + 6]) anchors++;
   b.ground = anchors; b.keelLost = 0;
   b.occ = Math.round(b.cells.length * 0.06);   // crew below decks
   b.deckCols = [];
@@ -436,6 +437,54 @@ function crewColor(x, z) {
   if (gx < 0 || gz < 0 || gx >= MAP || gz >= MAP || !DECK[gz * MAP + gx]) return -1;
   if (TYPE === 'sail') { for (const b of ships) if (b.pirate && gx >= b.x0 && gx < b.x0 + b.w && gz >= b.z0 && gz < b.z0 + b.d) return pickOne(PIRATE_COLS); return pickOne([0x1d3557, 0xf4f4f4, 0xd62828]); }
   return pickOne(SAILOR_COLS);
+}
+// ---------------------------------------------------------------------------
+//  Battleship tool: launch a new warship during play, into the spare cell slots reserved in city.js
+// ---------------------------------------------------------------------------
+const LAUNCH_KINDS = ['dread', 'fast', 'super', 'bcruiser'];
+let launchN = 0;
+function commitNewCells() {   // copy cells added since the city was built into the live arrays and meshes
+  const n = cellList.length / 7, mtx = new THREE.Matrix4(), touched = new Set();
+  for (let j = 0; j < n; j++) {
+    const o = j * 7, i = NC + j;
+    CX[i] = cellList[o]; CY[i] = cellList[o + 1]; CZ[i] = cellList[o + 2]; CB[i] = cellList[o + 3]; CCOL[i] = cellList[o + 4]; CM[i] = cellList[o + 5]; CANCH[i] = cellList[o + 6];
+    alive[i] = 1; charred[i] = 0; attHead[i] = -1;
+    const mesh = cellMeshes[CM[i]];
+    CLI[i] = mesh.count++;
+    mtx.makeTranslation(cwx(i), cwy(i), cwz(i)); mesh.setMatrixAt(CLI[i], mtx); mesh.setColorAt(CLI[i], tmpC.setHex(CCOL[i]));
+    touched.add(CM[i]);
+    if (CY[i] + 1 > TOPY) TOPY = CY[i] + 1;
+  }
+  for (const m of touched) { const mesh = cellMeshes[m]; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; mesh.computeBoundingSphere(); }
+  NC += n; cellList.length = 0; cellBase = NC;
+}
+function spawnBattleship(x, z) {
+  if (rawAt(x, z) > -1.2 || cellAt(x, WL + 0.5, z) >= 0) return toast('🌊 Battleships need deep, open water', 'bshipwater', 1);
+  const kind = LAUNCH_KINDS[launchN % LAUNCH_KINDS.length];
+  const T = SHIP_TYPES[kind], S = shipCtx(T.L); T.build(S, {});
+  const room = Math.min(CAP - NC, cellMeshes[M_RES].instanceMatrix.count - cellMeshes[M_RES].count, cellMeshes[M_PLAIN].instanceMatrix.count - cellMeshes[M_PLAIN].count);
+  if (S.cells.size > room) return toast('⚓ The harbor is full — no room for more ships', 'bshipfull', 2);
+  // line up along the camera-facing axis that fits, either way round
+  cellBase = NC;
+  const first = rand() < 0.5 ? 'x' : 'z', sg = rand() < 0.5 ? 1 : -1;
+  let b = null;
+  for (const [axis, sgn] of [[first, sg], [first, -sg], [first === 'x' ? 'z' : 'x', sg], [first === 'x' ? 'z' : 'x', -sg]]) {
+    b = placeNear(kind, x, z, axis, sgn, { S });
+    if (b) break;
+  }
+  if (!b) { cellList.length = 0; return toast('🌊 No room for a battleship there', 'bshiproom', 1); }
+  commitNewCells();
+  launchN++; realBuildings++;
+  // crew on deck
+  const n = Math.round(b.deckCols.length * 0.09 * QUALITY.people);
+  for (let i = 0, tries = 0; i < n && tries < n * 12; tries++) {
+    const k = pickOne(b.deckCols), px = k % MAP + rr(0.15, 0.85) - HALF, pz = ((k / MAP) | 0) + rr(0.15, 0.85) - HALF;
+    if (blockedXZ(px, pz)) continue;
+    spawnPerson(px, pz, 1, Math.floor(rand() * 4) * Math.PI / 2); i++;
+  }
+  splash(b.cx, WL, b.cz, 40, 3);
+  toast(`⚓ ${T.name} launched!`, 'bship', 1);
+  return b;
 }
 function spawnCrews() {
   for (const b of ships) {

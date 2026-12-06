@@ -380,6 +380,7 @@ buildGroundMeshes();
 // ---------------------------------------------------------------------------
 const buildings = [];
 const cellList = [];       // x,y,z,b,col,mesh,anchor per cell (flattened)
+let cellBase = 0;          // index of cellList[0]: 0 while the city is built, NC for ships added during play
 const PAL_RES = [0xd8d2c4, 0xc9b79c, 0xa85c45, 0x8f9aa6, 0xe8e4da, 0xb9a07e, 0x6d7b8a, 0xcfc2a8, 0x9c6b52, 0xdedad0, 0xd9b48f, 0xc4a484, 0xe0c9a6];
 const PAL_GLASS = [0x9fc3e0, 0x7fa6c9, 0xb8c6d4, 0x86b3b8, 0xd0d6dc, 0x6f8fb0, 0xa7b9c4, 0x8fb0a0, 0xc2cdd6];
 const PAL_SHOP = [0xe76f51, 0x2a9d8f, 0xe9c46a, 0xf4a261, 0x457b9d, 0x9b5de5, 0x06a77d, 0xd62828, 0x3a86ff, 0xff006e];
@@ -388,7 +389,7 @@ const M_RES = 0, M_GLASS = 1, M_SHOP = 2, M_PLAIN = 3;
 function addCell(x, y, z, b, col, mesh, anchor) {
   if (x < 0 || z < 0 || x >= MAP || z >= MAP || y < 0 || y >= MAXH) return -1;
   if (occ[OI(x, y, z)]) return -1;
-  const i = cellList.length / 7;
+  const i = cellBase + cellList.length / 7;
   cellList.push(x, y, z, b.id, col, mesh, anchor ? 1 : 0);
   occ[OI(x, y, z)] = i + 1;
   b.cells.push(i);
@@ -724,11 +725,13 @@ for (const info of BLOCKINFO) {
 // ---------------------------------------------------------------------------
 //  Cell arrays & instanced meshes (4 wall styles)
 // ---------------------------------------------------------------------------
-const NC = cellList.length / 7;
-const CX = new Int16Array(NC), CY = new Int16Array(NC), CZ = new Int16Array(NC), CB = new Int32Array(NC), CCOL = new Uint32Array(NC);
-const CM = new Uint8Array(NC), CLI = new Int32Array(NC), CANCH = new Uint8Array(NC);
-const alive = new Uint8Array(NC).fill(1);
-const stamp = new Uint32Array(NC); let stampId = 0;
+// water maps keep spare cell slots so battleships can be launched during play
+let NC = cellList.length / 7;
+const CELL_SPARE = HAS_WATER ? (LOWQ ? 9000 : 18000) : 0, CAP = NC + CELL_SPARE;
+const CX = new Int16Array(CAP), CY = new Int16Array(CAP), CZ = new Int16Array(CAP), CB = new Int32Array(CAP), CCOL = new Uint32Array(CAP);
+const CM = new Uint8Array(CAP), CLI = new Int32Array(CAP), CANCH = new Uint8Array(CAP);
+const alive = new Uint8Array(CAP).fill(1);
+const stamp = new Uint32Array(CAP); let stampId = 0;
 const meshCount = [0, 0, 0, 0];
 for (let i = 0; i < NC; i++) {
   const o = i * 7;
@@ -796,7 +799,7 @@ const cellMeshes = [wallTex, glassTex, shopTex, plainTex].map((tex, m) => {
   const wall = new THREE.MeshLambertMaterial({ map: tex });
   if (m !== M_PLAIN) glowWindows(wall, glowTex[m]);
   const r = m === M_PLAIN ? new THREE.MeshLambertMaterial({ map: plainTex }) : roofMat;
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), [wall, wall, r, r, wall, wall], Math.max(1, meshCount[m]));
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), [wall, wall, r, r, wall, wall], Math.max(1, meshCount[m] + (m === M_RES || m === M_PLAIN ? CELL_SPARE : 0)));
   mesh.count = meshCount[m];
   mesh.castShadow = mesh.receiveShadow = true;
   scene.add(mesh);
@@ -821,7 +824,7 @@ function tintCell(i, hex) { cellMeshes[CM[i]].setColorAt(CLI[i], tmpC.setHex(hex
 // ---------------------------------------------------------------------------
 const NA = ATT.kind.length;
 const attAlive = new Uint8Array(NA).fill(1), attPerson = new Int32Array(NA).fill(-1), attLocal = new Int32Array(NA), attMeshOf = new Array(NA);
-const attHead = new Int32Array(NC).fill(-1), attNext = new Int32Array(NA).fill(-1);
+const attHead = new Int32Array(CAP).fill(-1), attNext = new Int32Array(NA).fill(-1);
 const balconies = [];
 const LIGHTS = { mesh: null, ids: [] };
 {

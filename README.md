@@ -24,9 +24,9 @@ Pick a **location**, **terrain**, **size** and **celebration** from the start me
 You can also link straight to a city with `?loc=mars&type=mountain&size=village&fest=halloween` (or `?type=harbor`, `?type=fleet`, `?type=carrier`, `?type=sail`; add `&q=low` to force a graphics tier).
 
 ## Tools
-Missiles · Bomber · Tank · **Apache** (fly it yourself) · Plane crash · Earthquake · Tornado · Tsunami · Flood · Fire · Lightning storm · Meteor shower · Nuke · Infinity Worm · **Orbital laser** (hold to burn) · **Giant pet** (kitten, puppy or bunny) · Boeing 747 · UFO · Black hole · Volcano · Sinkhole · Rogue wave · Iceberg · **Torpedo** (shift-click for a spread) · **Submarine** (hunts warships and torpedoes them)
+Missiles · Bomber · Tank · **Apache** (fly it yourself) · Plane crash · Earthquake · Tornado · Tsunami · Flood · Fire · Lightning storm · Meteor shower · Nuke · Infinity Worm · **Orbital laser** (hold to burn) · **Giant pet** (kitten, puppy or bunny) · Boeing 747 · UFO · Black hole · Volcano · Sinkhole · Rogue wave · Iceberg · **Torpedo** (shift-click for a spread) · **Submarine** (hunts warships and torpedoes them) · **Battleship** (launch your own)
 
-Missiles, Hellfires, bullets and the laser can shoot down airliners, UFOs and Santa; downed aircraft crash where they fall. Tsunami, Flood, Rogue wave, Iceberg, Torpedo and Submarine only appear on Earth. When water comes, citizens run for higher ground or climb into sturdy buildings.
+Missiles, Hellfires, bullets and the laser can shoot down airliners, UFOs and Santa; downed aircraft crash where they fall. Tsunami, Flood, Rogue wave, Iceberg, Torpedo, Submarine and Battleship only appear on Earth. When water comes, citizens run for higher ground or climb into sturdy buildings.
 
 ## Controls
 **Desktop:**

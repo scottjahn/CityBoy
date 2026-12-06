@@ -139,7 +139,7 @@ function updateDebris(dt) {
 // ---------------------------------------------------------------------------
 const dirtyB = new Set();
 const evacList = [];
-const charred = new Uint8Array(NC);
+const charred = new Uint8Array(CAP);
 const isRealBuilding = b => b.kind !== 'bridge';
 function dropAtt(a, vx = 0, vy = 0, vz = 0) {
   if (!attAlive[a]) return;
