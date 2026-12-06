@@ -699,15 +699,17 @@ function spawnTorpedo(x, z, spread) {
     }
   }
   if (!best || bs < 0.75) return toast('🌊 No open water to fire a torpedo from', 'torpwater', 1);
-  const n = spread ? 3 : 1;
+  fireTorpedoes(best[0], best[1], x, z, tg, spread ? 3 : 1);
+  toast(spread ? '🌊 Torpedo spread away!' : '🌊 Torpedo away!', 'torp', 1);
+}
+function fireTorpedoes(sx, sz, x, z, tg, n) {
   for (let i = 0; i < n; i++) {
-    const [sx, sz] = best, a = Math.atan2(z - sz, x - sx) + (i - (n - 1) / 2) * 0.09;
+    const a = Math.atan2(z - sz, x - sx) + (i - (n - 1) / 2) * 0.09;
     if (torps.length >= 12) { const o = torps.shift(); scene.remove(o.g); }
     const g = torpGeo.clone(); scene.add(g);
     torps.push({ g, x: sx, z: sz, a, t: 0, tg, tx: x, tz: z, wake: 0 });
-    splash(sx, waterSurf(sx, sz), sz, 6, 0.6);
   }
-  toast(spread ? '🌊 Torpedo spread away!' : '🌊 Torpedo away!', 'torp', 1);
+  splash(sx, waterSurf(sx, sz), sz, 6, 0.6);
 }
 function detonateTorpedo(T) {
   const ws = waterSurf(T.x, T.z);
@@ -731,7 +733,8 @@ function updateTorpedoes(dt) {
     // home on a moving boat; ships stay put
     if (T.tg && T.tg.boat && T.tg.boat.st !== 2) { T.tx = T.tg.boat.x; T.tz = T.tg.boat.z; }
     let da = Math.atan2(T.tz - T.z, T.tx - T.x) - T.a; da = Math.atan2(Math.sin(da), Math.cos(da));
-    if (T.t > 0.3) T.a += clamp(da, -dt * 0.9, dt * 0.9);
+    const turn = T.tg && T.tg.boat ? 1.8 : 0.9;   // sharper homing on moving boats
+    if (T.t > 0.3) T.a += clamp(da, -dt * turn, dt * turn);
     const steps = Math.ceil(TORP_SPEED * dt / 0.4), h = dt / steps;
     let hit = false;
     for (let s = 0; s < steps && !hit; s++) {
@@ -756,8 +759,108 @@ function updateTorpedoes(dt) {
   }
 }
 
+// ---------------------------------------------------------------------------
+//  Submarines: tap open water to put one there. It hunts the nearest warship (or any boat),
+//  closes to torpedo range at periscope depth and fires pairs of torpedoes until it sinks it.
+//  Missiles, bombs and the like can sink the sub itself.
+// ---------------------------------------------------------------------------
+const subs = [];
+const SUB_SPEED = 5, SUB_RANGE = 32, SUB_MIN = 13;
+function makeSub() {
+  const g = new THREE.Group(), hull = lam(0x56606b), dk = lam(0x343a42);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 8, 10), hull); body.rotation.x = Math.PI / 2; g.add(body);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.75, 10, 8), hull); nose.position.z = 4; nose.scale.z = 1.4; g.add(nose);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.75, 2.4, 10), hull); tail.rotation.x = -Math.PI / 2; tail.position.z = -5.2; g.add(tail);
+  const sail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.5, 2), dk); sail.position.set(0, 1.2, 1.3); g.add(sail);
+  const planes = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 0.6), dk); planes.position.set(0, 1.4, 1.5); g.add(planes);
+  const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.2, 6), dk); scope.position.set(0, 2.4, 1.6); g.add(scope);
+  const rud = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.6, 0.7), dk); rud.position.z = -5.6; g.add(rud);
+  const fins = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.7), dk); fins.position.z = -5.6; g.add(fins);
+  g.scale.setScalar(1.6);
+  return shadowAll(g);
+}
+const subDepth = (x, z) => waterSurf(x, z) - terrainH(x, z);
+function subTarget(S) {
+  let best = null, bd = 1e9;
+  for (const b of buildings) if (b.kind === 'ship' && !b.sunk && !b.sinkQueued) { const d = Math.hypot(b.cx - S.x, b.cz - S.z); if (d < bd) { bd = d; best = { ship: b }; } }
+  if (!best) for (const b of boats) if (b.st !== 2 && Math.abs(b.x) < HALF - 4 && Math.abs(b.z) < HALF - 4) { const d = Math.hypot(b.x - S.x, b.z - S.z); if (d < bd) { bd = d; best = { boat: b }; } }
+  return best;
+}
+const subTgtAlive = tg => tg && (tg.ship ? !tg.ship.sunk && !tg.ship.sinkQueued : tg.boat.st !== 2);
+function spawnSub(x, z) {
+  if (subDepth(x, z) < 1.5 || cellAt(x, WL + 0.3, z) >= 0) return toast('🌊 Submarines need open water', 'subwater', 1);
+  if (subs.length >= 4) { const o = subs.shift(); scene.remove(o.g); }
+  const g = makeSub(); scene.add(g);
+  const S = { g, x, z, h: rand() * 6.28, hp: 100, reload: 2.5, tg: null, retarget: 0, life: 120, dead: 0, bob: rand() * 6, side: rand() < 0.5 ? 1 : -1 };
+  S.tg = subTarget(S); if (S.tg) S.h = Math.atan2(subTZ(S) - z, subTX(S) - x);
+  subs.push(S);
+  splash(x, WL, z, 14, 1.2);
+  toast(S.tg ? '🫧 Submarine on the hunt!' : '🫧 Submarine deployed — nothing to hunt yet', 'subspawn', 1);
+}
+const subTX = S => S.tg.ship ? S.tg.ship.cx : S.tg.boat.x, subTZ = S => S.tg.ship ? S.tg.ship.cz : S.tg.boat.z;
+function hitSubs(x, y, z, r, power) {
+  for (const S of subs) {
+    if (S.dead) continue;
+    const d = Math.hypot(S.x - x, S.z - z);
+    if (d > r + 4 || y - waterSurf(S.x, S.z) > r + 2) continue;
+    S.hp -= power * (0.3 + 1 - d / (r + 4)) * 5;
+    if (S.hp <= 0) { S.dead = 0.01; boom(1); splash(S.x, WL, S.z, 30, 1.8); toast('💥 Submarine destroyed!', 'subdead', 1.5); stats.boats++; }
+  }
+}
+function updateSubs(dt) {
+  for (let k = subs.length - 1; k >= 0; k--) {
+    const S = subs[k], ws = waterSurf(S.x, S.z);
+    if (S.dead) {   // sinking: nose down, bubbles, gone
+      S.dead += dt;
+      S.g.position.y -= dt * 1.2; S.g.rotation.x = Math.min(0.7, S.dead * 0.25);
+      if (rand() < 0.5) splash(S.x + rr(-2, 2), WL, S.z + rr(-2, 2), 2, 0.4);
+      if (rand() < 0.3) smoke(S.x, WL + 0.5, S.z, 0, 1, 0, rr(1.5, 3), 0.6, 2, 0x333333, 0x777777, 0.4);
+      if (S.dead > 7) { scene.remove(S.g); subs.splice(k, 1); }
+      continue;
+    }
+    S.life -= dt;
+    S.retarget -= dt;
+    if (!subTgtAlive(S.tg) || S.retarget <= 0) { S.tg = subTarget(S); S.retarget = 3; }
+    let want = S.h, speed = SUB_SPEED * 0.4, fire = false;
+    if (S.life <= 0) speed = 0;
+    else if (S.tg) {
+      const tx = subTX(S), tz = subTZ(S), d = Math.hypot(tx - S.x, tz - S.z), aim = Math.atan2(tz - S.z, tx - S.x);
+      const clear = torpRunWater(S.x, S.z, tx, tz) > 0.85;
+      if (d > SUB_RANGE || !clear) { want = aim; speed = SUB_SPEED; }
+      else if (d < SUB_MIN) { want = aim + Math.PI; speed = SUB_SPEED * 0.8; }
+      else { want = aim; speed = SUB_SPEED * 0.25; fire = true; }
+      if (!clear && d < SUB_RANGE) want = aim + S.side * 0.9;   // swing around whatever is in the way
+    }
+    // turn toward the wanted heading
+    let da = Math.atan2(Math.sin(want - S.h), Math.cos(want - S.h));
+    S.h += clamp(da, -dt * 0.8, dt * 0.8);
+    // move, steering clear of shallows and hulls
+    if (speed > 0) {
+      const nx = S.x + Math.cos(S.h) * speed * dt, nz = S.z + Math.sin(S.h) * speed * dt;
+      const ax = S.x + Math.cos(S.h) * 9, az = S.z + Math.sin(S.h) * 9;
+      const blocked = subDepth(ax, az) < 1.2 || cellAt(ax, WL + 0.3, az) >= 0 || Math.abs(ax) > HALF - 2 || Math.abs(az) > HALF - 2;
+      if (blocked) { S.h += S.side * dt * 1.6; if (rand() < dt * 0.3) S.side = -S.side; }
+      else if (subDepth(nx, nz) > 1.2) { S.x = nx; S.z = nz; }
+    }
+    S.reload -= dt;
+    if (fire && S.reload <= 0 && Math.abs(da) < 0.35) {
+      const tx = subTX(S), tz = subTZ(S);
+      fireTorpedoes(S.x + Math.cos(S.h) * 8, S.z + Math.sin(S.h) * 8, tx, tz, S.tg, 2);
+      S.reload = rr(5, 7);
+      toast('🫧 Submarine fires torpedoes!', 'subfire', 4);
+    }
+    // dive away when its patrol is over
+    const sink = S.life < 0 ? Math.min(4, -S.life * 0.8) : 0;
+    if (S.life < -6) { scene.remove(S.g); subs.splice(k, 1); continue; }
+    S.g.position.set(S.x, ws - 0.1 - sink + Math.sin(time * 1.3 + S.bob) * 0.06, S.z);
+    S.g.rotation.y = Math.PI / 2 - S.h;
+    if (speed > 1 && rand() < dt * 8) spawnFx(smokePool, S.x + Math.cos(S.h) * 2, ws + 0.05, S.z + Math.sin(S.h) * 2, rr(-0.5, 0.5), rr(0.2, 0.6), rr(-0.5, 0.5), rr(1, 1.8), 0.4, 1.1, 0xffffff, 0xd8eef8, 0.7, 0);
+  }
+}
+
 function updateExtras(dt) {
   updateTorpedoes(dt);
+  updateSubs(dt);
   updateLaser(dt);
   updatePets(dt);
   updateHoles(dt);
@@ -775,4 +878,5 @@ function clearExtras() {
   for (const W of rogueWaves) scene.remove(W.m); rogueWaves.length = 0;
   for (const B of bergs) scene.remove(B.g); bergs.length = 0;
   for (const T of torps) scene.remove(T.g); torps.length = 0;
+  for (const S of subs) scene.remove(S.g); subs.length = 0;
 }

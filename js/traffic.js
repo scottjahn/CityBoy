@@ -438,6 +438,7 @@ function hitVehicles(x, y, z, r, power, src) {
     b.hp -= power * (1 - Math.max(0, d) / r) * 4;
     if (b.hp <= 0) sinkBoat(b);
   }
+  hitSubs(x, y, z, r, power);
   for (const t of tanks) {
     if (t === src || t.dead) continue;
     const d = Math.hypot(t.x - x, t.z - z);
