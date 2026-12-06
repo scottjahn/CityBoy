@@ -11,7 +11,7 @@ const OLIVE = [0x4b5320, 0x5d6b3a, 0x3f4a26, 0x6b6b3a];
 // ---------------------------------------------------------------------------
 const craft = [];
 const soldiers = [];
-let craftT = 1, ddayToast = false;
+let craftT = 1, craftN = 0, ddayToast = false;
 function makeLandingCraft() {
   const g = new THREE.Group(), hull = lam(0x6b7466), dk = lam(0x4d554a);
   const floor = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 6.5), hull); floor.position.y = 0.1; g.add(floor);
@@ -22,7 +22,7 @@ function makeLandingCraft() {
   g.userData.ramp = ramp;
   return shadowAll(g);
 }
-function spawnCraft() {
+function spawnCraft(withTank) {
   // pick a stretch of beach clear of hedgehogs
   for (let tries = 0; tries < 20; tries++) {
     const z = rr(-58, 58), sx = coastX(z) - 34;
@@ -30,9 +30,80 @@ function spawnCraft() {
     for (let x = coastX(z) - 6; x < coastX(z) + 4; x += 1) if (cellAt(x, 0.5, z) >= 0 || cellAt(x, 1.5, z) >= 0) { clear = false; break; }
     if (!clear) continue;
     const g = makeLandingCraft(); scene.add(g);
-    craft.push({ g, x: sx, z, st: 'in', t: 0, n: LOWQ ? 4 : 7 });
+    const C = { g, x: sx, z, st: 'in', t: 0, n: LOWQ ? 4 : 7 };
+    if (withTank) {
+      // a bigger tank landing craft: one tank and a couple of crewmen
+      g.scale.set(1.35, 1.2, 1.3); C.n = 2;
+      const m = makeTank(); scene.add(m.g);
+      C.tank = { ...m, beach: true, ride: C, x: sx, z, y: 0, yaw: Math.PI / 2, aim: Math.PI / 2, hp: 100, speed: 3.6,
+        mode: 'none', target: -1, tcell: -1, tcar: null, retarget: 0, fireT: 1, mgT: 0, burst: 0, recoil: 0, dead: false, head: Math.PI / 2 };
+      tanks.push(C.tank);
+    }
+    craft.push(C);
     return;
   }
+}
+// tanks fresh off the landing craft: cross the sand toward the bunkers, steering round the hedgehogs,
+// then join the road network once the bunker line is broken
+function liveBunkers() { return BUNKERS.filter(B => B.alive > B.total * 0.25); }
+function driveBeachTank(t, dt) {
+  if (t.ride) {   // still aboard
+    const C = t.ride;
+    t.x = C.x + 0.3; t.z = C.z; t.y = waterSurf(C.x, C.z) + 0.15;
+    t.g.position.set(t.x, t.y, t.z); t.g.rotation.y = t.yaw; t.turret.rotation.y = 0;
+    if (C.st === 'land' && C.t > 0.8) { t.ride = null; toast('🪖 Tanks are rolling off the landing craft!', 'ddaytank', 3); }
+    return true;
+  }
+  // where to go: just short of the nearest working bunker, or the nearest road once they're all knocked out
+  const live = liveBunkers();
+  let gx, gz, stop = 0;
+  if (live.length) {
+    let B = live[0], bd = 1e9;
+    for (const b of live) { const d = Math.hypot(b.cx - t.x, b.cz - t.z); if (d < bd) { bd = d; B = b; } }
+    gx = B.cx - 7; gz = B.cz + (t.z > B.cz ? 3 : -3); stop = 1.5;
+  } else {
+    let best = null, bd = 1e9, bs = 0;
+    for (const e of EDGES) {
+      if (!edgeOpen(e)) continue;
+      const A = NODES[e.a], N = NODES[e.b];
+      const s = clamp(((t.x - A.x) * (N.x - A.x) + (t.z - A.z) * (N.z - A.z)) / (e.len * e.len), 0, 1);
+      const px = lerp(A.x, N.x, s), pz = lerp(A.z, N.z, s), d = Math.hypot(px - t.x, pz - t.z);
+      if (d < bd) { bd = d; best = e; bs = s * e.len; gx = px; gz = pz; }
+    }
+    if (!best) return false;
+    if (bd < 1.2) {   // on the road: from here it drives like any other tank
+      t.beach = false; t.e = best; t.from = rand() < 0.5 ? best.a : best.b; t.s = t.from === best.a ? bs : best.len - bs;
+      return false;
+    }
+  }
+  const dx = gx - t.x, dz = gz - t.z, dist = Math.hypot(dx, dz);
+  if (dist > stop) {
+    // try straight ahead first, then swing wider either side until the way is clear
+    const want = Math.atan2(dx, dz);
+    let head = null;
+    for (const o of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2.2, -2.2]) {
+      const a = want + o, px = t.x + Math.sin(a) * 2.6, pz = t.z + Math.cos(a) * 2.6, gy = groundAt(px, pz);
+      if (cellAt(px, gy + 0.5, pz) < 0 && cellAt(px, gy + 1.5, pz) < 0 && gy - t.y < 1.6) { head = a; break; }
+    }
+    if (head !== null) {
+      t.head += angDiff(head, t.head) * Math.min(1, dt * 4);
+      const v = Math.min(t.speed, dist * 2) * dt;
+      t.x += Math.sin(t.head) * v; t.z += Math.cos(t.head) * v;
+      t.yaw = t.head;
+    }
+  }
+  t.y = lerp(t.y, Math.max(groundAt(t.x, t.z), waterSurf(t.x, t.z) - 0.7), Math.min(1, dt * 8));
+  t.g.position.set(t.x, t.y, t.z); t.g.rotation.y = t.yaw;
+  if (rand() < dt * 3) smoke(t.x - Math.sin(t.yaw) * 1.8, t.y + 0.3, t.z - Math.cos(t.yaw) * 1.8, 0, 0.6, 0, 0.8, 0.5, 1.4, DUST[0], DUST[1], 0.35);
+  return false;
+}
+// beach tanks go for the bunkers first
+function beachTankTarget(t) {
+  let best = null, bd = 38;
+  for (const B of liveBunkers()) { const d = Math.hypot(B.cx - t.x, B.cz - t.z); if (d < bd) { bd = d; best = B; } }
+  if (!best) { t.mode = 'none'; return true; }   // nothing in range yet: hold fire rather than shoot up the infantry
+  for (let n = 0; n < 20; n++) { const c = pickOne(best.cells); if (alive[c]) { t.tcell = c; t.mode = 'shell'; t.burst = 0; return true; } }
+  return false;
 }
 function soldierUp(i) {
   if (i < 0) return;
@@ -42,13 +113,18 @@ function soldierUp(i) {
 function updateDDay(dt) {
   // waves of landing craft
   craftT -= dt;
-  if (craftT <= 0 && craft.length < (LOWQ ? 3 : 5)) { spawnCraft(); craftT = rr(4, 7); }
+  if (craftT <= 0 && craft.length < (LOWQ ? 3 : 5)) {
+    craftN++;
+    const beachTanks = tanks.filter(t => t.beach).length;
+    spawnCraft(craftN % 3 === 2 && beachTanks < (LOWQ ? 2 : 4));
+    craftT = rr(4, 7);
+  }
   for (let k = craft.length - 1; k >= 0; k--) {
     const C = craft[k], ws = waterSurf(C.x, C.z);
     C.t += dt;
     if (C.st === 'in') {
       C.x += 8 * dt;
-      if (ws - terrainH(C.x + 3.5, C.z) < 0.5) { C.st = 'land'; C.t = 0; }
+      if (ws - terrainH(C.x + (C.tank ? 4.5 : 3.5), C.z) < 0.5) { C.st = 'land'; C.t = 0; }
       for (const B of BUNKERS) if (B.alive > B.total * 0.4 && rand() < dt * 0.15 && Math.abs(B.cz - C.z) < 30) splash(C.x + rr(-4, 4), WL, C.z + rr(-4, 4), 8, 0.7);   // near misses
     } else if (C.st === 'land') {
       C.g.userData.ramp.rotation.x = Math.min(1.45, C.t * 2.2);
@@ -76,6 +152,19 @@ function updateDDay(dt) {
   // bunkers: machine-gun bursts at the troops on the beach
   for (const B of BUNKERS) {
     if (B.alive < B.total * 0.4) continue;
+    // the bunker's anti-tank gun takes a shot at the nearest tank on the beach now and then
+    B.atT = (B.atT === undefined ? rr(2, 5) : B.atT) - dt;
+    if (B.atT <= 0) {
+      const T = tanks.find(t => t.beach && !t.ride && !t.dead && t.x < B.cx && Math.hypot(t.x - B.cx, t.z - B.cz) < 32);
+      if (T) {
+        B.atT = rr(8, 13);
+        const sx = B.cx - 3.8, sy = B.base + 1.5, sz = B.cz, tx = T.x + rr(-1.6, 1.6), tz = T.z + rr(-1.6, 1.6);
+        const d = Math.hypot(tx - sx, tz - sz), v = new THREE.Vector3(tx - sx, T.y + 0.8 - sy, tz - sz).normalize().multiplyScalar(60);
+        v.y += 1.5 * d / 60;
+        addProjectile('shell', new THREE.Mesh(shellGeo, PMATS.brass), sx, sy, sz, v.x, v.y, v.z, 3, B);
+        smoke(sx, sy, sz, -1, 0.5, 0, 1.2, 0.6, 1.5, 0x888888, 0xcccccc, 0.5);
+      }
+    }
     B.mgT = (B.mgT || rr(0, 2)) - dt;
     if (B.mgT > 0) continue;
     B.mgT = rr(1.2, 2.2);

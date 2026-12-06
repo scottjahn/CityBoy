@@ -284,6 +284,7 @@ function destroyTank(t) {
 }
 function tankPickTarget(t) {
   t.retarget = rr(3, 5);
+  if (t.beach && beachTankTarget(t)) return;
   const r = rand();
   if (r < 0.5) { // people on the street or on balconies
     let bestP = -1, bd = 30 * 30;
@@ -309,6 +310,8 @@ function tankPickTarget(t) {
 function updateTanks(dt) {
   for (const t of tanks) {
     if (t.dead) continue;
+    if (t.beach) { if (driveBeachTank(t, dt)) continue; }   // D-Day tanks cross the sand until they reach a road (ww2.js)
+    else {
     // drive along the road graph
     t.s += t.speed * dt;
     if (t.s >= t.e.len) {
@@ -324,8 +327,9 @@ function updateTanks(dt) {
     t.yaw += angDiff(cp.yaw, t.yaw) * Math.min(1, dt * 5);
     t.g.position.set(t.x, t.y, t.z); t.g.rotation.y = t.yaw;
     if (waterSurf(t.x, t.z) > t.y + 1.4) { t.hp -= dt * 25; if (t.hp <= 0) { destroyTank(t); continue; } }
+    }
     // crush people & cars
-    const pi = personNear(t.x, t.z, 1.4); if (pi >= 0 && Math.abs(pY[pi] - t.y) < 1.5) killPerson(pi);
+    const pi = t.beach ? -1 : personNear(t.x, t.z, 1.4); if (pi >= 0 && Math.abs(pY[pi] - t.y) < 1.5) killPerson(pi);
     for (const c of cars) if ((c.st === 0 || c.st === 2) && Math.abs(c.x - t.x) < 1.7 && Math.abs(c.z - t.z) < 1.7) { if (c.st === 0) wreckCar(c, 0, 0, 0); c.st = 2; c.sy = 0.45; }
     // targeting
     t.retarget -= dt; t.fireT -= dt; t.mgT -= dt;
